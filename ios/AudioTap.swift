@@ -152,6 +152,7 @@ final class LiveAudioDSP: @unchecked Sendable {
         lock.withLock { $0 }
     }
 
+    @MainActor
     func attach(to item: AVPlayerItem, asset: AVURLAsset) async {
         guard let track = (try? await asset.loadTracks(withMediaType: .audio))?.first else { return }
         let context = TapContext(dsp: self)
@@ -170,12 +171,10 @@ final class LiveAudioDSP: @unchecked Sendable {
         guard status == noErr, let tap = tapOut?.takeRetainedValue() else {
             return
         }
-        await MainActor.run {
-            let params = AVMutableAudioMixInputParameters(track: track)
-            params.audioTapProcessor = tap
-            let mix = AVMutableAudioMix()
-            mix.inputParameters = [params]
-            item.audioMix = mix
-        }
+        let params = AVMutableAudioMixInputParameters(track: track)
+        params.audioTapProcessor = tap
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [params]
+        item.audioMix = mix
     }
 }

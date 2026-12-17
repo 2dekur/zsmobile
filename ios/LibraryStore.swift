@@ -143,9 +143,10 @@ final class LibraryStore: ObservableObject {
         self.smartShuffle = UserDefaults.standard.object(forKey: "zs.smartShuffle") as? Bool ?? false
         self.eqEnabled = UserDefaults.standard.object(forKey: "zs.eqEnabled") as? Bool ?? false
         let eqRaw = UserDefaults.standard.string(forKey: "zs.eqPreset") ?? EQPreset.flat.rawValue
-        self.eqPreset = EQPreset(rawValue: eqRaw) ?? .flat
+        let initialPreset = EQPreset(rawValue: eqRaw) ?? .flat
+        self.eqPreset = initialPreset
         let storedBands = UserDefaults.standard.array(forKey: "zs.eqBands") as? [Double]
-        self.eqBands = (storedBands?.count == 6) ? storedBands! : self.eqPreset.bands
+        self.eqBands = (storedBands?.count == 6) ? storedBands! : initialPreset.bands
         self.bassBoostDb = UserDefaults.standard.object(forKey: "zs.bassBoost") as? Double ?? 0.0
         self.monoAudio = UserDefaults.standard.object(forKey: "zs.monoAudio") as? Bool ?? false
         self.crossfadeSeconds = UserDefaults.standard.object(forKey: "zs.crossfade") as? Double ?? 0.0
