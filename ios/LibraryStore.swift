@@ -21,6 +21,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
     var keepScreenAwakeLyrics: Bool?
     var offlineMode: Bool?
     var downloadQuality: String?
+    var fridayRadarNotifications: Bool?
 
     init() {}
 
@@ -44,6 +45,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
         keepScreenAwakeLyrics = try c.decodeIfPresent(Bool.self, forKey: .keepScreenAwakeLyrics)
         offlineMode = try c.decodeIfPresent(Bool.self, forKey: .offlineMode)
         downloadQuality = try c.decodeIfPresent(String.self, forKey: .downloadQuality)
+        fridayRadarNotifications = try c.decodeIfPresent(Bool.self, forKey: .fridayRadarNotifications)
     }
 }
 
@@ -175,6 +177,9 @@ final class LibraryStore: ObservableObject {
     @Published var downloadQuality: AudioQuality {
         didSet { UserDefaults.standard.set(downloadQuality.rawValue, forKey: "zs.downloadQuality"); onPrefChanged() }
     }
+    @Published var fridayRadarNotifications: Bool {
+        didSet { UserDefaults.standard.set(fridayRadarNotifications, forKey: "zs.fridayRadarNotif"); onPrefChanged() }
+    }
 
     private let fileURL: URL
     private let backupURL: URL
@@ -274,6 +279,8 @@ final class LibraryStore: ObservableObject {
             ?? AudioQuality.zs.rawValue
         let parsedDl = AudioQuality(rawValue: dlRaw) ?? .zs
         self.downloadQuality = parsedDl == .auto ? .zs : parsedDl
+        self.fridayRadarNotifications = UserDefaults.standard.object(forKey: "zs.fridayRadarNotif") as? Bool
+            ?? snap?.fridayRadarNotifications ?? fileSnap?.fridayRadarNotifications ?? false
 
         if let payload = loadedResult.payload {
             applyPayload(payload)
@@ -355,6 +362,7 @@ final class LibraryStore: ObservableObject {
         s.keepScreenAwakeLyrics = keepScreenAwakeLyrics
         s.offlineMode = offlineMode
         s.downloadQuality = downloadQuality.rawValue
+        s.fridayRadarNotifications = fridayRadarNotifications
         return s
     }
 
@@ -838,6 +846,48 @@ final class LibraryStore: ObservableObject {
         dataVersion += 1
         scheduleSave()
         return pl
+    }
+
+    @discardableResult
+    func importPlaylist(name: String, tracks: [Track]) -> LocalPlaylist {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = clean.isEmpty ? "Playlist importée" : clean
+        var seen = Set<String>()
+        let uniqueTracks = tracks.filter { seen.insert($0.id).inserted }
+        let pl = LocalPlaylist(
+            id: "zs-\(UUID().uuidString.prefix(8))",
+            title: finalTitle,
+            tracks: uniqueTracks,
+            createdAt: Date()
+        )
+        playlists.insert(pl, at: 0)
+        dataVersion += 1
+        scheduleSave()
+        return pl
+    }
+
+    func listenCount(forArtistName name: String, artistId: String?) -> Int {
+        let normName = name.folding(options: .diacriticInsensitive, locale: .current)
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var uniquePlayedTracks = Set<String>()
+        var logHits = 0
+        for rec in playLog {
+            let matchId = artistId.map { id in
+                !id.isEmpty && (rec.track.artistId == id || rec.track.resolvedArtists.contains(where: { $0.browseId == id }))
+            } ?? false
+            let matchName = !normName.isEmpty && rec.track.resolvedArtists.contains {
+                $0.name.folding(options: .diacriticInsensitive, locale: .current).lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == normName
+            }
+            if matchId || matchName {
+                logHits += 1
+                uniquePlayedTracks.insert(rec.track.id)
+            }
+        }
+        let countMapHit = artistPlayCounts.first {
+            $0.key.folding(options: .diacriticInsensitive, locale: .current).lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == normName
+        }?.value ?? 0
+        return max(uniquePlayedTracks.count, countMapHit, logHits > 0 ? uniquePlayedTracks.count : 0)
     }
 
     func renamePlaylist(id: String, to newTitle: String) {

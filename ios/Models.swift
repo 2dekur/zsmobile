@@ -390,7 +390,7 @@ struct CollectionPage: Identifiable, Hashable, Sendable {
     let tracks: [Track]
 }
 
-struct ArtistPage: Identifiable, Hashable, Sendable {
+struct ArtistPage: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let name: String
     let subtitle: String
@@ -399,6 +399,180 @@ struct ArtistPage: Identifiable, Hashable, Sendable {
     let radioPlaylistId: String?
     let topSongs: [Track]
     let shelves: [Shelf]
+}
+
+enum ArtistDiscographyCategory: String, CaseIterable, Identifiable, Sendable {
+    case all = "Tout"
+    case albums = "Albums"
+    case singles = "Singles"
+    case feats = "Feats"
+    var id: String { rawValue }
+}
+
+enum ReleaseBadge: String, Codable, Hashable, Sendable {
+    case today
+    case new
+    case none
+
+    var label: String? {
+        switch self {
+        case .today: return "SORTI AUJOURD'HUI"
+        case .new: return "NOUVEAU"
+        case .none: return nil
+        }
+    }
+}
+
+struct ReleaseRadarItem: Identifiable, Codable, Hashable, Sendable {
+    let id: String
+    let collection: CollectionItem
+    let artistName: String
+    let artistId: String
+    let releaseYear: Int?
+    let badge: ReleaseBadge
+    let sortScore: Int
+}
+
+struct ArtistDiscography: Sendable {
+    let latestRelease: CollectionItem?
+    let latestBadge: ReleaseBadge
+    let albumsAndEPs: [CollectionItem]
+    let singles: [CollectionItem]
+    let appearsOnCollections: [CollectionItem]
+    let featTracks: [Track]
+    let otherShelves: [Shelf]
+}
+
+enum DiscographyHelper {
+    private static let yearRegex = try? NSRegularExpression(pattern: "\\b(19[5-9]\\d|20[0-3]\\d)\\b")
+
+    static func extractYear(from text: String) -> Int? {
+        guard let regex = yearRegex else { return nil }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: range)
+        guard let last = matches.last, let swiftRange = Range(last.range, in: text) else { return nil }
+        return Int(text[swiftRange])
+    }
+
+    static func isRecentDrop(subtitle: String, year: Int?, isTopItem: Bool, now: Date = Date()) -> ReleaseBadge {
+        let low = subtitle.lowercased()
+        let cal = Calendar.current
+        let currentYear = cal.component(.year, from: now)
+        let isFriday = cal.component(.weekday, from: now) == 6
+        let hasTodayWord = low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti")
+        let hasRecentWord = low.contains("nouveau") || low.contains("nouvelle") || low.contains("new")
+            || low.contains("hier") || low.contains("il y a") || low.contains("semaine")
+        if hasTodayWord {
+            return .today
+        }
+        if hasRecentWord {
+            return isFriday ? .today : .new
+        }
+        if isTopItem, let year, year >= currentYear {
+            return isFriday ? .today : .new
+        }
+        return .none
+    }
+
+    static func isFeatTrack(_ track: Track) -> Bool {
+        if track.resolvedArtists.count > 1 { return true }
+        let lowTitle = track.title.lowercased()
+        return lowTitle.contains("feat.") || lowTitle.contains("ft.") || lowTitle.contains("featuring")
+            || lowTitle.contains(" x ") || lowTitle.contains(" × ")
+    }
+
+    static func categorize(artist: ArtistPage, extraTracks: [Track] = [], now: Date = Date()) -> ArtistDiscography {
+        var albums: [CollectionItem] = []
+        var singles: [CollectionItem] = []
+        var appearsOn: [CollectionItem] = []
+        var others: [Shelf] = []
+
+        for shelf in artist.shelves {
+            let t = shelf.title.lowercased()
+            if !shelf.collections.isEmpty {
+                if t.contains("single") || t.contains("ep") && !t.contains("album") {
+                    singles.append(contentsOf: shelf.collections)
+                } else if t.contains("album") {
+                    albums.append(contentsOf: shelf.collections)
+                } else if t.contains("appara") || t.contains("appears") || t.contains("feat") || t.contains("compil") || t.contains("présent") {
+                    appearsOn.append(contentsOf: shelf.collections)
+                } else {
+                    others.append(shelf)
+                }
+            } else if !shelf.tracks.isEmpty {
+                others.append(shelf)
+            }
+        }
+
+        // Deduplicate by id while preserving API recency order
+        func dedupe(_ list: [CollectionItem]) -> [CollectionItem] {
+            var seen = Set<String>()
+            return list.filter { seen.insert($0.id).inserted }
+        }
+        albums = dedupe(albums)
+        singles = dedupe(singles)
+        appearsOn = dedupe(appearsOn)
+
+        // Determine Latest Release (highest year across top single / top album, preferring top single on tie)
+        let topSingle = singles.first
+        let topAlbum = albums.first
+        let singleYear = topSingle.flatMap { extractYear(from: "\($0.title) \($0.subtitle)") } ?? 0
+        let albumYear = topAlbum.flatMap { extractYear(from: "\($0.title) \($0.subtitle)") } ?? 0
+        let latest: CollectionItem? = {
+            if let s = topSingle, let a = topAlbum {
+                return singleYear >= albumYear ? s : a
+            }
+            return topSingle ?? topAlbum
+        }()
+        let latestYear = latest.flatMap { extractYear(from: "\($0.title) \($0.subtitle)") }
+        let badge = latest.map { isRecentDrop(subtitle: $0.subtitle, year: latestYear, isTopItem: true, now: now) } ?? .none
+
+        // Featured tracks from topSongs + shelves + library tracks referencing this artist
+        let normName = artist.name.folding(options: .diacriticInsensitive, locale: .current).lowercased().trimmingCharacters(in: .whitespaces)
+        var trackSeen = Set<String>()
+        var feats: [Track] = []
+        let candidateTracks = artist.topSongs + others.flatMap(\.tracks) + extraTracks
+        for tr in candidateTracks {
+            guard trackSeen.insert(tr.id).inserted else { continue }
+            let artistsList = tr.resolvedArtists
+            let matchesArtist = artist.id.isEmpty ? false : (tr.artistId == artist.id || artistsList.contains(where: { $0.browseId == artist.id }))
+            let nameMatch = !normName.isEmpty && artistsList.contains(where: {
+                $0.name.folding(options: .diacriticInsensitive, locale: .current).lowercased().contains(normName)
+            })
+            if isFeatTrack(tr) && (matchesArtist || nameMatch) {
+                feats.append(tr)
+            }
+        }
+
+        return ArtistDiscography(
+            latestRelease: latest,
+            latestBadge: badge,
+            albumsAndEPs: albums,
+            singles: singles,
+            appearsOnCollections: appearsOn,
+            featTracks: feats,
+            otherShelves: others
+        )
+    }
+
+    static func byYear(_ items: [CollectionItem]) -> [(yearLabel: String, items: [CollectionItem])] {
+        var groups: [Int: [CollectionItem]] = [:]
+        var unknown: [CollectionItem] = []
+        for item in items {
+            if let y = extractYear(from: "\(item.title) \(item.subtitle)") {
+                groups[y, default: []].append(item)
+            } else {
+                unknown.append(item)
+            }
+        }
+        var result = groups.keys.sorted(by: >).map { year in
+            (yearLabel: "\(year)", items: groups[year] ?? [])
+        }
+        if !unknown.isEmpty {
+            result.append((yearLabel: "Autres sorties", items: unknown))
+        }
+        return result
+    }
 }
 
 struct MoodItem: Identifiable, Codable, Hashable, Sendable {

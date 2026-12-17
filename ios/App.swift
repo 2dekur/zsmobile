@@ -76,6 +76,7 @@ private struct ModalHostsModifier: ViewModifier {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var offline: OfflineStore
+    @EnvironmentObject private var radar: ReleaseRadarStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var nav: NavigationCoordinator
 
@@ -86,6 +87,7 @@ private struct ModalHostsModifier: ViewModifier {
                     .environmentObject(theme)
                     .environmentObject(library)
                     .environmentObject(offline)
+                    .environmentObject(radar)
                     .environmentObject(player)
                     .environmentObject(player.clock)
                     .environmentObject(nav)
@@ -98,6 +100,7 @@ private struct ModalHostsModifier: ViewModifier {
                     .environmentObject(theme)
                     .environmentObject(library)
                     .environmentObject(offline)
+                    .environmentObject(radar)
                     .environmentObject(player)
                     .environmentObject(player.clock)
                     .environmentObject(nav)
@@ -225,6 +228,8 @@ private struct TabStacksHost: View {
             LocalCollectionView(mode: .zsMix(mix))
         case .downloads:
             LocalCollectionView(mode: .downloads)
+        case .releaseRadar:
+            ReleaseRadarDetailView()
         }
     }
 }
@@ -250,6 +255,7 @@ struct ZsoundApp: App {
     @StateObject private var theme: ThemeManager
     @StateObject private var library: LibraryStore
     @StateObject private var offline: OfflineStore
+    @StateObject private var radar: ReleaseRadarStore
     @StateObject private var player: PlayerEngine
     @StateObject private var nav: NavigationCoordinator
 
@@ -257,11 +263,13 @@ struct ZsoundApp: App {
         let tm = ThemeManager()
         let lib = LibraryStore()
         let off = OfflineStore()
+        let rad = ReleaseRadarStore()
         let eng = PlayerEngine(library: lib, offline: off)
         let coord = NavigationCoordinator()
         _theme = StateObject(wrappedValue: tm)
         _library = StateObject(wrappedValue: lib)
         _offline = StateObject(wrappedValue: off)
+        _radar = StateObject(wrappedValue: rad)
         _player = StateObject(wrappedValue: eng)
         _nav = StateObject(wrappedValue: coord)
     }
@@ -272,6 +280,7 @@ struct ZsoundApp: App {
                 .environmentObject(theme)
                 .environmentObject(library)
                 .environmentObject(offline)
+                .environmentObject(radar)
                 .environmentObject(player)
                 .environmentObject(player.clock)
                 .environmentObject(nav)

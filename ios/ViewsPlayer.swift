@@ -1406,6 +1406,8 @@ struct SheetPresenter: View {
             ZSWrappedSheet()
         case .equalizer:
             EqualizerSheetView()
+        case .playlistImport:
+            PlaylistImportSheet()
         }
     }
 }

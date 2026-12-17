@@ -412,4 +412,55 @@ let encLyrics = try JSONEncoder().encode(offlineLyrics)
 let decLyrics = try JSONDecoder().decode(LyricsResult.self, from: encLyrics)
 precondition(decLyrics.synced?.first?.text == "Test", "LyricsResult Codable round-trip failed")
 
+// 12. DiscographyHelper & ArtistPage classification
+let curYr = Calendar.current.component(.year, from: Date())
+precondition(DiscographyHelper.extractYear(from: "Single • 2026") == 2026, "extractYear failed")
+let featTrackSample = Track(id: "ft1", title: "Ciel", artist: "Damso, Hamza", artistId: "UC1", seconds: 190)
+precondition(DiscographyHelper.isFeatTrack(featTrackSample), "isFeatTrack failed")
+let dummyArtistPage = ArtistPage(
+    id: "UC1",
+    name: "Damso",
+    subtitle: "5M abonnés",
+    thumbnail: "",
+    radioVideoId: nil,
+    radioPlaylistId: nil,
+    topSongs: [featTrackSample],
+    shelves: [
+        Shelf(title: "Singles", collections: [CollectionItem(id: "MPRE1", kind: .album, title: "Sortie", subtitle: "Single · \(curYr)")]),
+        Shelf(title: "Albums", collections: [CollectionItem(id: "MPRE2", kind: .album, title: "QALF", subtitle: "Album · 2021")]),
+    ]
+)
+let catResult = DiscographyHelper.categorize(artist: dummyArtistPage)
+precondition(catResult.latestRelease?.id == "MPRE1", "latestRelease failed")
+precondition(catResult.albumsAndEPs.count == 1 && catResult.singles.count == 1, "discog split failed")
+precondition(catResult.featTracks.count == 1, "featTracks failed")
+let yrGroups = DiscographyHelper.byYear(catResult.albumsAndEPs + catResult.singles)
+precondition(yrGroups.first?.yearLabel == "\(curYr)", "byYear ordering failed")
+
+// 13. PlaylistTransferParser (CSV, M3U, JSON, Provider links)
+let csvSample = "\u{FEFF}Track Name,Artist Name(s),Duration (ms)\n\"Bolide Noir\",\"Central Cee, JRK 19\",182000\n\"Bande Organisée\";Jul;356000\n"
+let csvDraft = PlaylistTransferParser.parseCSV(csvSample, defaultName: "Export")
+precondition(csvDraft.tracks.count == 2 && csvDraft.tracks[0].title == "Bolide Noir" && csvDraft.tracks[0].durationSeconds == 182, "CSV import failed: \(csvDraft.tracks)")
+
+let m3uSample = """
+#EXTM3U
+#PLAYLIST:Rap FR
+#EXTINF:215,Ninho - Jefe
+https://example.com/jefe
+"""
+let m3uDraft = PlaylistTransferParser.parseM3U(m3uSample)
+precondition(m3uDraft.name == "Rap FR" && m3uDraft.tracks.count == 1 && m3uDraft.tracks[0].artist == "Ninho" && m3uDraft.tracks[0].title == "Jefe", "M3U import failed")
+
+let exportURL = try PlaylistExporter.exportJSON(
+    playlists: [LocalPlaylist(id: "pl1", title: "Ma Liste", tracks: [featTrackSample], createdAt: Date())],
+    likes: [likedTrack]
+)
+let exportedData = try Data(contentsOf: exportURL)
+let parsedBundle = PlaylistTransferParser.parseJSON(exportedData)
+precondition(parsedBundle.count == 1 && parsedBundle[0].name == "Ma Liste" && parsedBundle[0].tracks.count == 1, "JSON export/import round-trip failed")
+
+precondition(PlaylistLinkImporter.detectProviderAndId("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")?.provider == .spotify, "Spotify link detection failed")
+precondition(PlaylistLinkImporter.detectProviderAndId("https://www.deezer.com/fr/playlist/908622995")?.provider == .deezer, "Deezer link detection failed")
+precondition(PlaylistLinkImporter.detectProviderAndId("https://music.apple.com/fr/playlist/hits/pl.12345")?.provider == .appleMusic, "Apple Music link detection failed")
+
 print("all iOS core checks ok")

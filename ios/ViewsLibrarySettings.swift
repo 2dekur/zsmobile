@@ -43,11 +43,26 @@ struct LibraryView: View {
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                HStack {
+                HStack(spacing: 10) {
                     Text("Bibliothèque")
                         .font(.system(size: 31, weight: .heavy))
                         .foregroundColor(p.textPrimary)
                     Spacer()
+                    Button {
+                        Haptics.light()
+                        nav.activeSheet = .playlistImport
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(p.accentLight)
+                            .frame(width: 40, height: 40)
+                            .background(p.cardFill)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(p.edge, lineWidth: 1))
+                    }
+                    .buttonStyle(PressScaleStyle())
+                    .accessibilityLabel("Importer une playlist")
+
                     Button {
                         newPlaylistName = "Ma playlist n° \(library.playlists.count + 1)"
                         showNewPlaylist = true
@@ -385,6 +400,11 @@ struct LibraryView: View {
 
 // MARK: - Settings View (Theme Switcher + Audio Quality + Playback + Storage + Version)
 
+private struct ShareURLItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
@@ -397,6 +417,7 @@ struct SettingsView: View {
     @State private var confirmClearSearches = false
     @State private var confirmRestoreBackup = false
     @State private var confirmDeleteAllOffline = false
+    @State private var exportShareItem: ShareURLItem? = nil
 #if !TESTFLIGHT
     @State private var updateStatus: String = "Vérification…"
     @State private var latestRemoteVersion: String? = nil
@@ -892,6 +913,112 @@ struct SettingsView: View {
                     // 6. Stockage & Données
                     settingsGroup(title: "Stockage & Données", p: p) {
                         Button {
+                            nav.activeSheet = .playlistImport
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Importer une playlist")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Lien public Spotify, Apple Music, Deezer ou fichier CSV/M3U/JSON")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "square.and.arrow.down")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            if let url = try? PlaylistExporter.exportJSON(playlists: library.playlists, likes: library.likes) {
+                                Haptics.success()
+                                exportShareItem = ShareURLItem(url: url)
+                            } else {
+                                player.showToast("Erreur lors de l'export JSON")
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Exporter mes playlists (.json)")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Compatible Windows, iOS et Android")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.doc")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            if let url = try? PlaylistExporter.exportM3U(playlists: library.playlists, likes: library.likes) {
+                                Haptics.success()
+                                exportShareItem = ShareURLItem(url: url)
+                            } else {
+                                player.showToast("Erreur lors de l'export M3U")
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Exporter mes playlists (.m3u)")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Format universel M3U / M3U8")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "music.note.list")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
+                        Toggle(isOn: $library.fridayRadarNotifications) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Radar du vendredi (notification locale)")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Rappel chaque vendredi à 09h00 pour les sorties de tes artistes suivis")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
+                        .onChange(of: library.fridayRadarNotifications) { enabled in
+                            Task {
+                                let ok = await FridayRadarNotifications.sync(enabled: enabled)
+                                if enabled && !ok {
+                                    library.fridayRadarNotifications = false
+                                    player.showToast("Autorise les notifications dans Réglages iOS")
+                                } else {
+                                    player.showToast(enabled ? "Notification du vendredi activée" : "Notification désactivée")
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
+                        Button {
                             if let json = library.exportBackupJSON() {
                                 UIPasteboard.general.string = json
                                 Haptics.success()
@@ -1085,6 +1212,9 @@ struct SettingsView: View {
             }
         } message: {
             Text("\(pluralFR(offline.entries.count, "titre")) hors-ligne (\(formatStorageBytes(offline.totalBytes))) seront supprimés de l'appareil.")
+        }
+        .sheet(item: $exportShareItem) { item in
+            ShareFileSheet(url: item.url)
         }
     }
 

@@ -48,6 +48,7 @@ enum NavigationRoute: Hashable {
     case discoverWeekly
     case zsMix(ZSMix)
     case downloads
+    case releaseRadar
 }
 
 enum ActiveSheet: Identifiable {
@@ -58,6 +59,7 @@ enum ActiveSheet: Identifiable {
     case sleepTimer
     case wrapped
     case equalizer
+    case playlistImport
 
     var id: String {
         switch self {
@@ -68,6 +70,7 @@ enum ActiveSheet: Identifiable {
         case .sleepTimer: return "sleep"
         case .wrapped: return "wrapped"
         case .equalizer: return "equalizer"
+        case .playlistImport: return "playlist-import"
         }
     }
 }
@@ -82,6 +85,7 @@ final class NavigationCoordinator: ObservableObject {
     @Published var fullPlayerPresented = false
     @Published var activeSheet: ActiveSheet?
     @Published var searchFocusPulse: Int = 0
+    @Published var pendingSearchQuery: String? = nil
 
     func push(_ route: NavigationRoute) {
         switch tab {
@@ -133,6 +137,31 @@ final class NavigationCoordinator: ObservableObject {
         fullPlayerPresented = false
         activeSheet = nil
         push(.collection(CollectionItem(id: id, kind: .album, title: title)))
+    }
+
+    func searchPrefilled(_ query: String) {
+        fullPlayerPresented = false
+        activeSheet = nil
+        tab = .search
+        searchPath = NavigationPath()
+        pendingSearchQuery = query
+    }
+
+    func openArtistCredit(_ credit: TrackArtist) {
+        if let bid = credit.browseId, !bid.isEmpty {
+            openArtist(id: bid, name: credit.name)
+            return
+        }
+        Task {
+            if let res = try? await YouTube.searchAll(credit.name) {
+                let match = res.artists.first { $0.title.caseInsensitiveCompare(credit.name) == .orderedSame }
+                    ?? res.artists.first
+                if let col = match {
+                    openArtist(id: col.id, name: col.title)
+                    return
+                }
+            }
+        }
     }
 }
 
@@ -1196,15 +1225,17 @@ struct ArtistDetailView: View {
     @State private var artist: ArtistPage?
     @State private var isLoading = true
     @State private var error: String?
+    @State private var category: ArtistDiscographyCategory = .all
+    @State private var groupByYear: Bool = false
 
     var body: some View {
         let p = theme.palette
         ScrollView {
             if isLoading {
                 VStack(spacing: 16) {
-                    Rectangle().fill(p.cardFill).frame(height: 300)
+                    ShimmerBox(cornerRadius: 0).frame(height: 300)
                     ForEach(0..<5, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 10).fill(p.cardFill).frame(height: 54).padding(.horizontal, 16)
+                        ShimmerBox(cornerRadius: 12).frame(height: 54).padding(.horizontal, 16)
                     }
                 }
             } else if let error {
@@ -1218,107 +1249,325 @@ struct ArtistDetailView: View {
                 .frame(maxWidth: .infinity)
             } else if let artist {
                 let col = CollectionItem(id: artist.id, kind: .artist, title: artist.name, thumbnail: artist.thumbnail)
+                let discog = DiscographyHelper.categorize(
+                    artist: artist,
+                    extraTracks: library.likes + library.recents
+                )
+                let listenCount = library.listenCount(forArtistName: artist.name, artistId: artist.id)
+                let followed = library.isSaved(artist.id)
+
                 LazyVStack(alignment: .leading, spacing: 20) {
+                    // Hero Banner with fluid fade into pure OLED black
                     ZStack(alignment: .bottomLeading) {
                         CachedAsyncImage(urlString: artist.thumbnail, cornerRadius: 0)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 310)
+                            .frame(height: 320)
                             .clipped()
                         LinearGradient(
-                            colors: [.clear, p.bg.opacity(0.65), p.bg],
-                            startPoint: .center,
+                            colors: [.clear, p.bg.opacity(0.68), p.bg],
+                            startPoint: .top,
                             endPoint: .bottom
                         )
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             Text(artist.name)
                                 .font(.system(size: 34, weight: .black))
                                 .foregroundColor(.white)
                                 .lineLimit(2)
                                 .shadow(color: .black.opacity(0.45), radius: 12)
-                            if !artist.subtitle.isEmpty {
-                                Text(artist.subtitle)
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundColor(p.textSecondary)
+                            HStack(spacing: 8) {
+                                if !artist.subtitle.isEmpty {
+                                    Text(artist.subtitle)
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundColor(p.textSecondary)
+                                }
+                                if listenCount > 0 {
+                                    if !artist.subtitle.isEmpty {
+                                        Text("·").foregroundColor(p.textMuted)
+                                    }
+                                    Text("\(pluralFR(listenCount, "titre")) écouté\(listenCount > 1 ? "s" : "") chez cet artiste")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(p.accentLight)
+                                }
                             }
                         }
                         .padding(16)
                     }
 
+                    // Action Bar: Lire, Aléatoire, Suivre, Mix Artiste
                     HStack(spacing: 10) {
+                        if !artist.topSongs.isEmpty {
+                            Button {
+                                Haptics.medium()
+                                player.playList(
+                                    artist.topSongs,
+                                    startAt: 0,
+                                    source: PlaySource(title: artist.name, kind: .artist, id: artist.id),
+                                    shuffle: false
+                                )
+                                library.rememberCollection(col)
+                            } label: {
+                                Label("Lire", systemImage: "play.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 18)
+                                    .frame(height: 40)
+                                    .background(p.accent)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(PressScaleStyle())
+
+                            Button {
+                                Haptics.light()
+                                player.playList(
+                                    artist.topSongs,
+                                    startAt: 0,
+                                    source: PlaySource(title: artist.name, kind: .artist, id: artist.id),
+                                    shuffle: true
+                                )
+                                library.rememberCollection(col)
+                            } label: {
+                                Image(systemName: "shuffle")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(p.textPrimary)
+                                    .frame(width: 40, height: 40)
+                                    .background(p.cardFillStrong)
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(PressScaleStyle())
+                            .accessibilityLabel("Lecture aléatoire")
+                        }
+
                         Button {
                             let saved = library.toggleSave(col)
                             player.showToast(saved ? "Artiste suivi" : "Artiste retiré")
                         } label: {
-                            Text(library.isSaved(artist.id) ? "Suivi" : "Suivre")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(library.isSaved(artist.id) ? p.accentLight : p.textPrimary)
-                                .padding(.horizontal, 18)
-                                .frame(height: 36)
-                                .background(p.cardFill)
+                            Text(followed ? "Suivi" : "Suivre")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(followed ? p.accentLight : p.textPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(height: 40)
+                                .background(followed ? p.accent.opacity(0.20) : p.cardFill)
                                 .clipShape(Capsule())
-                                .overlay(Capsule().strokeBorder(library.isSaved(artist.id) ? p.accentLight : p.edge, lineWidth: 1))
+                                .overlay(Capsule().strokeBorder(followed ? p.accentLight : p.edge, lineWidth: 1))
                         }
+                        .buttonStyle(PressScaleStyle())
 
-                        if let rVid = artist.radioVideoId, let rList = artist.radioPlaylistId {
+                        Spacer(minLength: 4)
+
+                        if let mixSeed = artist.topSongs.first ?? discog.featTracks.first {
                             Button {
-                                let seed = Track(id: rVid, title: artist.name, artist: artist.name, artistId: artist.id)
-                                Task { await player.startRadio(for: seed, playlistId: rList, title: "Radio \(artist.name)") }
+                                Haptics.light()
+                                let combined = (artist.topSongs + discog.featTracks).reduce(into: [Track]()) { acc, tr in
+                                    if !acc.contains(where: { $0.id == tr.id }) { acc.append(tr) }
+                                }
+                                if combined.count >= 6 {
+                                    player.playList(combined, startAt: 0, source: PlaySource(title: "Mix \(artist.name)", kind: .mix, id: artist.id), shuffle: true)
+                                } else {
+                                    player.playMix(from: mixSeed, title: "Mix \(artist.name)")
+                                }
                             } label: {
-                                Label("Radio", systemImage: "dot.radiowaves.left.and.right")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(p.textPrimary)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 36)
-                                    .background(p.cardFill)
+                                Label("Mix", systemImage: "sparkles")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(p.accentLight)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 40)
+                                    .background(p.accent.opacity(0.16))
                                     .clipShape(Capsule())
-                                    .overlay(Capsule().strokeBorder(p.edge, lineWidth: 1))
-                            }
-                        }
-
-                        Spacer()
-
-                        if !artist.topSongs.isEmpty {
-                            Button {
-                                player.playList(
-                                    artist.topSongs,
-                                    startAt: 0,
-                                    source: PlaySource(title: artist.name, kind: .artist, id: artist.id)
-                                )
-                                library.rememberCollection(col)
-                            } label: {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 20))
-                                    .foregroundColor(.white)
-                                    .frame(width: 52, height: 52)
-                                    .background(p.accent)
-                                    .clipShape(Circle())
-                                    .shadow(color: p.accent.opacity(0.45), radius: 12, y: 5)
+                                    .overlay(Capsule().strokeBorder(p.accentLight.opacity(0.35), lineWidth: 0.9))
                             }
                             .buttonStyle(PressScaleStyle())
                         }
                     }
                     .padding(.horizontal, 16)
 
+                    // Dernière sortie Spotlight
+                    if let latest = discog.latestRelease {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Dernière sortie")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(p.textPrimary)
+                                .padding(.horizontal, 16)
+
+                            Button {
+                                Haptics.light()
+                                nav.push(.collection(latest))
+                            } label: {
+                                HStack(spacing: 12) {
+                                    CachedAsyncImage(urlString: sizedThumb(latest.thumbnail, px: 220), cornerRadius: 10)
+                                        .frame(width: 68, height: 68)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if let badgeText = discog.latestBadge.label {
+                                            Text(badgeText)
+                                                .font(.system(size: 9.5, weight: .black))
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(discog.latestBadge == .today ? p.accent : p.cardFillStrong)
+                                                .clipShape(Capsule())
+                                        }
+                                        Text(latest.zsDisplayTitle)
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundColor(p.textPrimary)
+                                            .lineLimit(1)
+                                        Text(latest.displaySubtitle)
+                                            .font(.system(size: 12.5))
+                                            .foregroundColor(p.textMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .foregroundColor(p.textMuted)
+                                }
+                                .padding(12)
+                                .background(p.cardFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
+                            }
+                            .buttonStyle(PressScaleStyle(scale: 0.985))
+                            .padding(.horizontal, 16)
+                        }
+                    }
+
+                    // Titres populaires (avec crédits cliquables sur les feats)
                     if !artist.topSongs.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Populaires")
+                            Text("Titres populaires")
                                 .font(.system(size: 20, weight: .bold))
                                 .foregroundColor(p.textPrimary)
                                 .padding(.horizontal, 16)
+
                             ForEach(Array(artist.topSongs.enumerated()), id: \.offset) { idx, track in
-                                TrackRowView(track: track, index: idx) {
-                                    player.playList(
-                                        artist.topSongs,
-                                        startAt: idx,
-                                        source: PlaySource(title: artist.name, kind: .artist, id: artist.id)
-                                    )
-                                    library.rememberCollection(col)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    TrackRowView(track: track, index: idx) {
+                                        player.playList(
+                                            artist.topSongs,
+                                            startAt: idx,
+                                            source: PlaySource(title: artist.name, kind: .artist, id: artist.id)
+                                        )
+                                        library.rememberCollection(col)
+                                    }
+                                    if track.resolvedArtists.count > 1 {
+                                        clickableCreditsStrip(for: track, currentArtistName: artist.name, p: p)
+                                    }
                                 }
                             }
                         }
                     }
 
-                    ForEach(artist.shelves) { shelf in
+                    // Discographie filters + Chronological Par année toggle
+                    let hasDiscog = !discog.albumsAndEPs.isEmpty || !discog.singles.isEmpty || !discog.appearsOnCollections.isEmpty || !discog.featTracks.isEmpty
+                    if hasDiscog {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Discographie")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundColor(p.textPrimary)
+                                Spacer()
+                                Button {
+                                    Haptics.selection()
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                        groupByYear.toggle()
+                                    }
+                                } label: {
+                                    Label("Par année", systemImage: groupByYear ? "calendar.badge.checkmark" : "calendar")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(groupByYear ? .white : p.textSecondary)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 30)
+                                        .background(groupByYear ? p.accent : p.cardFill)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                            .padding(.horizontal, 16)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(ArtistDiscographyCategory.allCases) { cat in
+                                        let on = category == cat
+                                        Button {
+                                            Haptics.selection()
+                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                                category = cat
+                                            }
+                                        } label: {
+                                            Text(cat.rawValue)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundColor(on ? .white : p.textSecondary)
+                                                .padding(.horizontal, 14)
+                                                .frame(height: 32)
+                                                .background(on ? p.accent : p.cardFill)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+                        }
+
+                        if groupByYear {
+                            let combinedItems: [CollectionItem] = {
+                                switch category {
+                                case .all: return discog.albumsAndEPs + discog.singles + discog.appearsOnCollections
+                                case .albums: return discog.albumsAndEPs
+                                case .singles: return discog.singles
+                                case .feats: return discog.appearsOnCollections
+                                }
+                            }()
+                            let groups = DiscographyHelper.byYear(combinedItems)
+                            ForEach(groups, id: \.yearLabel) { grp in
+                                ShelfView(
+                                    shelf: Shelf(id: "yr-\(grp.yearLabel)", title: grp.yearLabel, collections: grp.items),
+                                    onOpenCollection: { nav.push(.collection($0)) },
+                                    onPlayTrack: { _ in }
+                                )
+                            }
+                        } else {
+                            if (category == .all || category == .albums) && !discog.albumsAndEPs.isEmpty {
+                                ShelfView(
+                                    shelf: Shelf(id: "artist-albums", title: "Albums & EP", collections: discog.albumsAndEPs),
+                                    onOpenCollection: { nav.push(.collection($0)) },
+                                    onPlayTrack: { _ in }
+                                )
+                            }
+                            if (category == .all || category == .singles) && !discog.singles.isEmpty {
+                                ShelfView(
+                                    shelf: Shelf(id: "artist-singles", title: "Singles", collections: discog.singles),
+                                    onOpenCollection: { nav.push(.collection($0)) },
+                                    onPlayTrack: { _ in }
+                                )
+                            }
+                            if (category == .all || category == .feats) && !discog.appearsOnCollections.isEmpty {
+                                ShelfView(
+                                    shelf: Shelf(id: "artist-appears", title: "Apparaît sur (Feats)", collections: discog.appearsOnCollections),
+                                    onOpenCollection: { nav.push(.collection($0)) },
+                                    onPlayTrack: { _ in }
+                                )
+                            }
+                        }
+
+                        if (category == .all || category == .feats) && !discog.featTracks.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Titres en featuring")
+                                    .font(.system(size: 19, weight: .bold))
+                                    .foregroundColor(p.textPrimary)
+                                    .padding(.horizontal, 16)
+                                ForEach(Array(discog.featTracks.enumerated()), id: \.offset) { idx, tr in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        TrackRowView(track: tr, index: idx) {
+                                            player.playList(
+                                                discog.featTracks,
+                                                startAt: idx,
+                                                source: PlaySource(title: "Feats · \(artist.name)", kind: .artist, id: artist.id)
+                                            )
+                                        }
+                                        clickableCreditsStrip(for: tr, currentArtistName: artist.name, p: p)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ForEach(discog.otherShelves) { shelf in
                         ShelfView(
                             shelf: shelf,
                             onOpenCollection: { nav.push(.collection($0)) },
@@ -1338,6 +1587,40 @@ struct ArtistDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task(id: id) { await load() }
+    }
+
+    @ViewBuilder
+    private func clickableCreditsStrip(for track: Track, currentArtistName: String, p: ZSPalette) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(track.resolvedArtists) { credit in
+                    let isSelf = credit.name.caseInsensitiveCompare(currentArtistName) == .orderedSame
+                    Button {
+                        if !isSelf {
+                            Haptics.light()
+                            nav.openArtistCredit(credit)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 9))
+                            Text(credit.name)
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundColor(isSelf ? p.textMuted : p.accentLight)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(isSelf ? p.cardFill : p.accent.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                    .disabled(isSelf)
+                    .buttonStyle(PressScaleStyle(scale: 0.94))
+                }
+            }
+            .padding(.leading, 76)
+            .padding(.trailing, 16)
+            .padding(.bottom, 4)
+        }
     }
 
     private func load() async {

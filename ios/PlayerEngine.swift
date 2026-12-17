@@ -255,6 +255,15 @@ final class PlayerEngine: ObservableObject {
                 Task { @MainActor in self?.saveSession() }
             }
         }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            ImageLoader.memoryCache.removeAllObjects()
+            Task { @MainActor in self?.clearStreamCache() }
+        }
     }
 
     private func startNetworkMonitor() {

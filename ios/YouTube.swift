@@ -20,6 +20,28 @@ actor ResponseCache {
     private var collections: [String: (value: CollectionPage, exp: Date)] = [:]
     private var artists: [String: (value: ArtistPage, exp: Date)] = [:]
     private var radios: [String: (value: [Track], exp: Date)] = [:]
+    private var searches: [String: (value: SearchResults, exp: Date)] = [:]
+
+    private struct DiskArtistEnvelope: Codable {
+        let savedAt: Date
+        let page: ArtistPage
+    }
+
+    private static let artistCacheDir: URL? = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dir = base?.appendingPathComponent("zs_artist_cache", isDirectory: true)
+        if let dir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }()
+
+    private static func diskArtistURL(for id: String) -> URL? {
+        let safe = id.map { c -> Character in
+            c.isLetter || c.isNumber || c == "-" || c == "_" ? c : "_"
+        }
+        return artistCacheDir?.appendingPathComponent("\(String(safe)).json")
+    }
 
     func getHome() -> [Shelf]? {
         guard let hit = homeCache, hit.exp > Date() else { return nil }
@@ -56,12 +78,37 @@ actor ResponseCache {
     }
 
     func getArtist(_ id: String) -> ArtistPage? {
-        guard let hit = artists[id], hit.exp > Date() else { return nil }
-        return hit.value
+        if let hit = artists[id], hit.exp > Date() {
+            return hit.value
+        }
+        if let url = Self.diskArtistURL(for: id),
+           let data = try? Data(contentsOf: url),
+           let env = try? JSONDecoder().decode(DiskArtistEnvelope.self, from: data),
+           Date().timeIntervalSince(env.savedAt) < 1800 {
+            artists[id] = (env.page, env.savedAt.addingTimeInterval(1800))
+            return env.page
+        }
+        return nil
     }
     func setArtist(_ id: String, _ value: ArtistPage) {
         if artists.count > 80 { artists.removeAll(keepingCapacity: true) }
-        artists[id] = (value, Date().addingTimeInterval(1200))
+        artists[id] = (value, Date().addingTimeInterval(1800))
+        if let url = Self.diskArtistURL(for: id),
+           let data = try? JSONEncoder().encode(DiskArtistEnvelope(savedAt: Date(), page: value)) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func getSearch(_ query: String) -> SearchResults? {
+        let key = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let hit = searches[key], hit.exp > Date() else { return nil }
+        return hit.value
+    }
+    func setSearch(_ query: String, _ value: SearchResults) {
+        let key = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return }
+        if searches.count > 80 { searches.removeAll(keepingCapacity: true) }
+        searches[key] = (value, Date().addingTimeInterval(600))
     }
 
     func getRadio(_ key: String) -> [Track]? {
@@ -80,6 +127,11 @@ actor ResponseCache {
         collections.removeAll()
         artists.removeAll()
         radios.removeAll()
+        searches.removeAll()
+        if let dir = Self.artistCacheDir {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
     }
 }
 
@@ -127,6 +179,10 @@ enum YouTube {
     }
 
     static func searchAll(_ query: String) async throws -> SearchResults {
+        if let hit = await responseCache.getSearch(query) {
+            return hit
+        }
+        try Task.checkCancellation()
         async let songsTask = search(query)
         async let unfilteredTask = post("\(musicBase)search", [
             "context": ["client": webClient],
@@ -138,17 +194,20 @@ enum YouTube {
 
         let songs = (try? await songsTask) ?? []
         let unfiltered = try? await unfilteredTask
+        try Task.checkCancellation()
         if songs.isEmpty, unfiltered == nil {
             throw Failure("Impossible d'effectuer la recherche.")
         }
         let parsed = unfiltered.map(parseSearchAll) ?? (top: nil, artists: [], albums: [], playlists: [])
-        return SearchResults(
+        let res = SearchResults(
             top: parsed.top,
             songs: songs,
             artists: parsed.artists,
             albums: parsed.albums,
             playlists: parsed.playlists
         )
+        await responseCache.setSearch(query, res)
+        return res
     }
 
     static func suggestions(_ input: String) async throws -> [String] {

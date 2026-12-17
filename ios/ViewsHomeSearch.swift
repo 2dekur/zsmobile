@@ -6,6 +6,7 @@ struct HomeView: View {
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var offline: OfflineStore
+    @EnvironmentObject private var radar: ReleaseRadarStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @State private var shelves: [Shelf] = []
@@ -213,6 +214,9 @@ struct HomeView: View {
                     forYouSection(p: p)
                 }
 
+                // Radar des sorties (vendredi / nouveautés artistes suivis)
+                ReleaseRadarSection()
+
                 // Mix artistes (ZS Mix + affinités artistes)
                 if !mixes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
@@ -363,11 +367,13 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .refreshable {
             guard !library.offlineMode else { return }
+            radar.refresh(library: library, force: true)
             await loadHome(force: true)
             await loadTonMix(force: true)
         }
         .task {
             guard !library.offlineMode else { return }
+            radar.refreshIfStale(library: library)
             if !library.isHomeCacheFresh() || shelves.isEmpty {
                 await loadHome(force: false)
             }
@@ -618,6 +624,7 @@ private enum SearchFilter: String, CaseIterable, Identifiable {
     case songs = "Titres"
     case artists = "Artistes"
     case albums = "Albums"
+    case feats = "Feats"
     case playlists = "Playlists"
     var id: String { rawValue }
 }
@@ -636,6 +643,7 @@ struct SearchView: View {
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var offline: OfflineStore
+    @EnvironmentObject private var radar: ReleaseRadarStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @Namespace private var searchAnimNS
@@ -808,6 +816,11 @@ struct SearchView: View {
                 }
             }
         }
+        .onChange(of: nav.pendingSearchQuery) { pending in
+            guard let pending, !pending.isEmpty else { return }
+            nav.pendingSearchQuery = nil
+            Task { await executeSearch(pending) }
+        }
     }
 
     @ViewBuilder
@@ -912,11 +925,13 @@ struct SearchView: View {
 
     private func handleQueryChange(_ val: String) {
         suggestTask?.cancel()
-        let trimmed = val.trimmingCharacters(in: .whitespaces)
+        searchTask?.cancel()
+        let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             suggestions = []
             results = nil
             searchError = nil
+            isSearching = false
             return
         }
         if library.offlineMode {
@@ -924,17 +939,49 @@ struct SearchView: View {
             results = SearchResults(top: nil, songs: localHits, artists: [], albums: [], playlists: [])
             suggestions = []
             searchError = nil
+            isSearching = false
             return
         }
-        suggestTask = Task {
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
-            if let list = try? await YouTube.suggestions(trimmed) {
-                var merged = [trimmed]
-                for item in list where item.caseInsensitiveCompare(trimmed) != .orderedSame {
-                    merged.append(item)
+        // Instant Spotify-grade search (~150ms debounce + local cache, keeps keyboard active)
+        if trimmed.count >= 2 {
+            searchError = nil
+            if results == nil {
+                isSearching = true
+            }
+            let instantTask = Task {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                do {
+                    let res = try await YouTube.searchAll(trimmed)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        results = res
+                        suggestions = []
+                        isSearching = false
+                        searchError = nil
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    isSearching = false
+                    if results == nil {
+                        searchError = "Recherche impossible. Vérifie ta connexion."
+                    }
                 }
-                suggestions = Array(merged.prefix(7))
+            }
+            searchTask = instantTask
+        } else {
+            results = nil
+            isSearching = false
+            suggestTask = Task {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+                if let list = try? await YouTube.suggestions(trimmed) {
+                    var merged = [trimmed]
+                    for item in list where item.caseInsensitiveCompare(trimmed) != .orderedSame {
+                        merged.append(item)
+                    }
+                    suggestions = Array(merged.prefix(7))
+                }
             }
         }
     }
@@ -1075,108 +1122,128 @@ struct SearchView: View {
         switch item.kind {
         case .track:
             if let track = item.track {
-                recentTrackRow(track, removableId: item.id, p: p)
+                SwipeDeleteRow(enabled: true, onDelete: {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        library.removeRecentSearchItem(id: item.id)
+                    }
+                }) {
+                    recentTrackRow(track, removableId: item.id, p: p)
+                }
             }
         case .collection:
             if let col = item.collection {
-                HStack(spacing: 12) {
-                    Button {
-                        Haptics.light()
-                        library.recordSearchCollection(col)
-                        isFocused = false
-                        if col.kind == .artist {
-                            nav.push(.artist(id: col.id, name: col.title))
-                        } else {
-                            nav.push(.collection(col))
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            CachedAsyncImage(
-                                urlString: sizedThumb(col.thumbnail, px: 140),
-                                cornerRadius: 8,
-                                isCircle: col.kind == .artist
-                            )
-                            .frame(width: 48, height: 48)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(col.zsDisplayTitle)
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundColor(p.textPrimary)
-                                    .lineLimit(1)
-                                Text(col.displaySubtitle)
-                                    .font(.system(size: 13))
-                                    .foregroundColor(p.textMuted)
-                                    .lineLimit(1)
+                SwipeDeleteRow(enabled: true, onDelete: {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        library.removeRecentSearchItem(id: item.id)
+                    }
+                }) {
+                    HStack(spacing: 12) {
+                        Button {
+                            Haptics.light()
+                            library.recordSearchCollection(col)
+                            isFocused = false
+                            if col.kind == .artist {
+                                nav.push(.artist(id: col.id, name: col.title))
+                            } else {
+                                nav.push(.collection(col))
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressScaleStyle(scale: 0.985))
+                        } label: {
+                            HStack(spacing: 12) {
+                                CachedAsyncImage(
+                                    urlString: sizedThumb(col.thumbnail, px: 140),
+                                    cornerRadius: 8,
+                                    isCircle: col.kind == .artist
+                                )
+                                .frame(width: 48, height: 48)
 
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            library.removeRecentSearchItem(id: item.id)
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(p.textMuted)
-                            .frame(width: 36, height: 40)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(col.zsDisplayTitle)
+                                        .font(.system(size: 15.5, weight: .semibold))
+                                        .foregroundColor(p.textPrimary)
+                                        .lineLimit(1)
+                                    Text(col.displaySubtitle)
+                                        .font(.system(size: 13))
+                                        .foregroundColor(p.textMuted)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressScaleStyle(scale: 0.985))
+
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                library.removeRecentSearchItem(id: item.id)
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(p.textMuted)
+                                .frame(width: 36, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 5)
+                    .background(p.bg)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 5)
             }
         case .query:
             if let q = item.query, !q.isEmpty {
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await executeSearch(q) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle()
-                                    .fill(p.cardFillStrong)
-                                    .overlay(Circle().strokeBorder(p.edge, lineWidth: 0.8))
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(p.textSecondary)
-                            }
-                            .frame(width: 48, height: 48)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(q)
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundColor(p.textPrimary)
-                                    .lineLimit(1)
-                                Text("Recherche")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(p.textMuted)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .contentShape(Rectangle())
+                SwipeDeleteRow(enabled: true, onDelete: {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        library.removeRecentSearchItem(id: item.id)
                     }
-                    .buttonStyle(PressScaleStyle(scale: 0.985))
+                }) {
+                    HStack(spacing: 12) {
+                        Button {
+                            Task { await executeSearch(q) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(p.cardFillStrong)
+                                        .overlay(Circle().strokeBorder(p.edge, lineWidth: 0.8))
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(p.textSecondary)
+                                }
+                                .frame(width: 48, height: 48)
 
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            library.removeRecentSearchItem(id: item.id)
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(p.textMuted)
-                            .frame(width: 36, height: 40)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(q)
+                                        .font(.system(size: 15.5, weight: .semibold))
+                                        .foregroundColor(p.textPrimary)
+                                        .lineLimit(1)
+                                    Text("Recherche")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressScaleStyle(scale: 0.985))
+
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                library.removeRecentSearchItem(id: item.id)
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(p.textMuted)
+                                .frame(width: 36, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 5)
+                    .background(p.bg)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 5)
             }
         }
     }
@@ -1267,12 +1334,14 @@ struct SearchView: View {
 
     @ViewBuilder
     private func resultsView(_ res: SearchResults, p: ZSPalette) -> some View {
+        let featSongs = res.songs.filter(DiscographyHelper.isFeatTrack)
         let availableFilters = SearchFilter.allCases.filter { f in
             switch f {
             case .all: return true
             case .songs: return !res.songs.isEmpty
             case .artists: return !res.artists.isEmpty
             case .albums: return !res.albums.isEmpty
+            case .feats: return !featSongs.isEmpty
             case .playlists: return !res.playlists.isEmpty
             }
         }
@@ -1317,41 +1386,70 @@ struct SearchView: View {
                             .font(.system(size: 19, weight: .bold))
                             .foregroundColor(p.textPrimary)
                             .padding(.horizontal, 16)
-                        Button {
-                            library.recordSearchCollection(top)
-                            if top.kind == .artist { nav.push(.artist(id: top.id, name: top.title)) }
-                            else { nav.push(.collection(top)) }
-                        } label: {
-                            HStack(spacing: 14) {
-                                CachedAsyncImage(
-                                    urlString: sizedThumb(top.thumbnail, px: 240),
-                                    cornerRadius: 10,
-                                    isCircle: top.kind == .artist
-                                )
-                                .frame(width: 72, height: 72)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(top.zsDisplayTitle)
-                                        .font(.system(size: 19, weight: .heavy))
-                                        .foregroundColor(p.textPrimary)
-                                        .lineLimit(1)
-                                    Text(top.kind.labelFR)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(p.accentLight)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 3)
-                                        .background(p.accent.opacity(0.20))
-                                        .clipShape(Capsule())
+                        HStack(spacing: 12) {
+                            Button {
+                                library.recordSearchCollection(top)
+                                isFocused = false
+                                if top.kind == .artist { nav.push(.artist(id: top.id, name: top.title)) }
+                                else { nav.push(.collection(top)) }
+                            } label: {
+                                HStack(spacing: 14) {
+                                    CachedAsyncImage(
+                                        urlString: sizedThumb(top.thumbnail, px: 240),
+                                        cornerRadius: 10,
+                                        isCircle: top.kind == .artist
+                                    )
+                                    .frame(width: 68, height: 68)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(top.zsDisplayTitle)
+                                            .font(.system(size: 18, weight: .heavy))
+                                            .foregroundColor(p.textPrimary)
+                                            .lineLimit(1)
+                                        Text(top.kind.labelFR)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(p.accentLight)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 3)
+                                            .background(p.accent.opacity(0.20))
+                                            .clipShape(Capsule())
+                                    }
+                                    Spacer()
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .foregroundColor(p.textMuted)
+                                .contentShape(Rectangle())
                             }
-                            .padding(14)
-                            .background(p.cardFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
+                            .buttonStyle(PressScaleStyle(scale: 0.985))
+
+                            Button {
+                                Haptics.medium()
+                                isFocused = false
+                                library.recordSearchCollection(top)
+                                if let firstSong = res.songs.first {
+                                    player.playList(res.songs, startAt: 0, source: PlaySource(title: top.zsDisplayTitle, kind: top.kind, id: top.id))
+                                } else {
+                                    Task {
+                                        if top.kind == .artist, let page = try? await YouTube.artist(id: top.id), !page.topSongs.isEmpty {
+                                            player.playList(page.topSongs, startAt: 0, source: PlaySource(title: page.name, kind: .artist, id: page.id))
+                                        } else if let page = try? await YouTube.collection(id: top.id), !page.tracks.isEmpty {
+                                            player.playList(page.tracks, startAt: 0, source: PlaySource(title: page.title, kind: page.kind, id: page.id))
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(p.accent)
+                                    .clipShape(Circle())
+                                    .shadow(color: p.accent.opacity(0.35), radius: 8, y: 3)
+                            }
+                            .buttonStyle(PressScaleStyle(scale: 0.90))
+                            .accessibilityLabel("Lire le meilleur résultat")
                         }
-                        .buttonStyle(PressScaleStyle())
+                        .padding(12)
+                        .background(p.cardFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
                         .padding(.horizontal, 16)
                     }
                 }
@@ -1377,6 +1475,7 @@ struct SearchView: View {
                         ForEach(Array(res.songs.prefix(5).enumerated()), id: \.offset) { idx, track in
                             TrackRowView(track: track, index: idx) {
                                 library.recordSearchTrack(track)
+                                isFocused = false
                                 player.playMix(from: track, title: "Radio · \(track.title)")
                             }
                         }
@@ -1413,10 +1512,12 @@ struct SearchView: View {
                         onPlayTrack: { _ in }
                     )
                 }
-            } else if filter == .songs {
-                ForEach(Array(res.songs.enumerated()), id: \.offset) { idx, track in
+            } else if filter == .songs || filter == .feats {
+                let shownTracks = (filter == .feats) ? featSongs : res.songs
+                ForEach(Array(shownTracks.enumerated()), id: \.offset) { idx, track in
                     TrackRowView(track: track, index: idx) {
                         library.recordSearchTrack(track)
+                        isFocused = false
                         player.playMix(from: track, title: "Radio · \(track.title)")
                     }
                 }
@@ -1530,5 +1631,63 @@ private struct MoodTileCard: View {
             )
         }
         .buttonStyle(PressScaleStyle())
+    }
+}
+
+private struct SwipeDeleteRow<Content: View>: View {
+    let enabled: Bool
+    let onDelete: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var offsetX: CGFloat = 0
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if offsetX < -4 {
+                Button {
+                    Haptics.medium()
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        offsetX = 0
+                        onDelete()
+                    }
+                } label: {
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 72)
+                        .frame(maxHeight: .infinity)
+                        .background(Color.red.opacity(0.90))
+                }
+            }
+
+            content()
+                .offset(x: offsetX)
+                .gesture(
+                    DragGesture(minimumDistance: 18)
+                        .onChanged { value in
+                            guard enabled, abs(value.translation.width) > abs(value.translation.height) else { return }
+                            if value.translation.width < 0 {
+                                offsetX = max(-96, value.translation.width)
+                            } else if offsetX < 0 {
+                                offsetX = min(0, offsetX + value.translation.width)
+                            }
+                        }
+                        .onEnded { value in
+                            guard enabled else { return }
+                            if value.translation.width < -78 {
+                                Haptics.medium()
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    offsetX = 0
+                                    onDelete()
+                                }
+                            } else {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    offsetX = 0
+                                }
+                            }
+                        }
+                )
+        }
+        .clipped()
     }
 }
