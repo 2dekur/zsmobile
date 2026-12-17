@@ -5,6 +5,7 @@ struct HomeView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @State private var shelves: [Shelf] = []
@@ -88,7 +89,7 @@ struct HomeView: View {
                 .padding(.top, 10)
 
                 // First-run welcome card
-                if library.likes.isEmpty && library.recents.isEmpty {
+                if !library.offlineMode && library.likes.isEmpty && library.recents.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Bienvenue sur Zsound")
                             .font(.system(size: 18, weight: .bold))
@@ -120,6 +121,77 @@ struct HomeView: View {
                     .padding(.horizontal, 16)
                 }
 
+                if library.offlineMode {
+                    if offline.tracks.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 40))
+                                .foregroundColor(p.accentLight)
+                            Text("Aucun titre téléchargé")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(p.textPrimary)
+                            Text("Désactive le mode hors-ligne ou télécharge tes morceaux préférés pour les écouter sans connexion.")
+                                .font(.system(size: 14))
+                                .foregroundColor(p.textMuted)
+                                .multilineTextAlignment(.center)
+                            Button("Désactiver le mode hors-ligne") {
+                                library.offlineMode = false
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 38)
+                            .background(p.accent)
+                            .clipShape(Capsule())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(24)
+                    } else {
+                        ShelfView(
+                            shelf: Shelf(id: "home-offline-tracks", title: "Disponibles hors-ligne", tracks: Array(offline.tracks.prefix(20))),
+                            onOpenCollection: { _ in nav.push(.downloads) },
+                            onPlayTrack: { idx in
+                                player.playList(offline.tracks, startAt: idx, source: PlaySource(title: "Téléchargements", kind: .downloads, id: "downloads"))
+                            }
+                        )
+
+                        let offlinePlaylists = library.playlists.filter { pl in
+                            pl.tracks.contains { offline.isDownloaded($0.id) }
+                        }
+                        if !offlinePlaylists.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Playlists hors-ligne")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundColor(p.textPrimary)
+                                    .padding(.horizontal, 16)
+                                ForEach(offlinePlaylists) { pl in
+                                    Button {
+                                        nav.push(.localPlaylist(id: pl.id))
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            CachedAsyncImage(urlString: sizedThumb(pl.tracks.first?.thumbnail ?? "", px: 140), cornerRadius: 8)
+                                                .frame(width: 50, height: 50)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(pl.title)
+                                                    .font(.system(size: 15.5, weight: .semibold))
+                                                    .foregroundColor(p.textPrimary)
+                                                let count = pl.tracks.filter { offline.isDownloaded($0.id) }.count
+                                                Text("\(pluralFR(count, "titre")) disponible\(count > 1 ? "s" : "") hors-ligne")
+                                                    .font(.system(size: 13))
+                                                    .foregroundColor(p.accentLight)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right").foregroundColor(p.textMuted)
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 6)
+                                    }
+                                    .buttonStyle(PressScaleStyle(scale: 0.985))
+                                }
+                            }
+                        }
+                    }
+                } else {
                 // 2-column Quick Grid (up to 6 tiles)
                 if !quickEntries.isEmpty {
                     LazyVGrid(
@@ -281,6 +353,7 @@ struct HomeView: View {
                         )
                     }
                 }
+                } // end !library.offlineMode
             }
             .padding(.bottom, player.current != nil ? 142 : 84)
         }
@@ -289,14 +362,24 @@ struct HomeView: View {
         .background(ZSBackgroundView())
         .toolbar(.hidden, for: .navigationBar)
         .refreshable {
+            guard !library.offlineMode else { return }
             await loadHome(force: true)
             await loadTonMix(force: true)
         }
         .task {
+            guard !library.offlineMode else { return }
             if !library.isHomeCacheFresh() || shelves.isEmpty {
                 await loadHome(force: false)
             }
             await loadTonMix(force: false)
+        }
+        .onChange(of: library.offlineMode) { isOff in
+            if !isOff {
+                Task {
+                    await loadHome(force: false)
+                    await loadTonMix(force: false)
+                }
+            }
         }
         .onChange(of: library.algoMode) { _ in
             Task { await loadTonMix(force: true) }
@@ -360,6 +443,10 @@ struct HomeView: View {
     }
 
     private func loadHome(force: Bool) async {
+        guard !library.offlineMode else {
+            isLoading = false
+            return
+        }
         if force || (shelves.isEmpty && library.cachedHomeShelves.isEmpty) {
             isLoading = true
         }
@@ -482,6 +569,7 @@ struct HomeView: View {
     }
 
     private func loadTonMix(force: Bool) async {
+        guard !library.offlineMode else { return }
         let profile = library.listenerProfile()
         if let seed = library.recents.first ?? library.likes.first {
             let key = "\(seed.id):\(library.algoMode.rawValue)"
@@ -547,6 +635,7 @@ struct SearchView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @Namespace private var searchAnimNS
@@ -689,7 +778,7 @@ struct SearchView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             searchEntered = true
-            if moodGroups.isEmpty {
+            if moodGroups.isEmpty, !library.offlineMode {
                 moodGroups = (try? await YouTube.moods()) ?? []
             }
         }
@@ -831,6 +920,13 @@ struct SearchView: View {
             searchError = nil
             return
         }
+        if library.offlineMode {
+            let localHits = offline.searchOffline(trimmed)
+            results = SearchResults(top: nil, songs: localHits, artists: [], albums: [], playlists: [])
+            suggestions = []
+            searchError = nil
+            return
+        }
         suggestTask = Task {
             try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
@@ -852,9 +948,15 @@ struct SearchView: View {
         query = q
         filter = .all
         isFocused = false
-        isSearching = true
         searchError = nil
         library.addSearch(q)
+        if library.offlineMode {
+            let localHits = offline.searchOffline(q)
+            results = SearchResults(top: nil, songs: localHits, artists: [], albums: [], playlists: [])
+            isSearching = false
+            return
+        }
+        isSearching = true
         let task = Task {
             do {
                 let res = try await YouTube.searchAll(q)

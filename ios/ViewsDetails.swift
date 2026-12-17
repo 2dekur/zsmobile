@@ -47,6 +47,7 @@ enum NavigationRoute: Hashable {
     case forgotten
     case discoverWeekly
     case zsMix(ZSMix)
+    case downloads
 }
 
 enum ActiveSheet: Identifiable {
@@ -137,6 +138,131 @@ final class NavigationCoordinator: ObservableObject {
 
 // MARK: - Reusable Rows & Cards
 
+struct OfflineDownloadButton: View {
+    let track: Track
+    var compact: Bool = true
+    var circleSize: CGFloat = 34
+
+    @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
+    @EnvironmentObject private var player: PlayerEngine
+
+    @State private var confirmDelete = false
+
+    var body: some View {
+        let p = theme.palette
+        let isDownloaded = offline.isDownloaded(track.id)
+        let progress = offline.progress(for: track.id)
+
+        Button {
+            if isDownloaded {
+                confirmDelete = true
+            } else if progress != nil {
+                offline.cancelDownload(track.id)
+                player.showToast("Téléchargement annulé")
+            } else {
+                offline.download(track, quality: library.downloadQuality) { msg in
+                    player.showToast(msg)
+                }
+            }
+        } label: {
+            ZStack {
+                if let progress {
+                    Circle()
+                        .stroke(Color.white.opacity(0.16), lineWidth: 2.2)
+                        .frame(width: compact ? 22 : 26, height: compact ? 22 : 26)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(min(1, max(0.04, progress))))
+                        .stroke(p.accentLight, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: compact ? 22 : 26, height: compact ? 22 : 26)
+                        .animation(.linear(duration: 0.14), value: progress)
+                    Text("\(Int((progress * 100).rounded()))")
+                        .font(.system(size: compact ? 7.5 : 8.5, weight: .bold).monospacedDigit())
+                        .foregroundColor(p.accentLight)
+                } else if isDownloaded {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: compact ? 17 : 21, weight: .semibold))
+                        .foregroundColor(p.accentLight)
+                } else {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: compact ? 17 : 21, weight: .medium))
+                        .foregroundColor(p.textMuted)
+                }
+            }
+            .frame(width: circleSize, height: circleSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.88))
+        .accessibilityLabel(isDownloaded ? "Supprimer le téléchargement" : "Télécharger hors-ligne")
+        .alert("Supprimer du mode hors-ligne ?", isPresented: $confirmDelete) {
+            Button("Annuler", role: .cancel) {}
+            Button("Supprimer", role: .destructive) {
+                offline.delete(track.id)
+                player.showToast("Titre supprimé du stockage hors-ligne")
+            }
+        } message: {
+            Text("\(track.title) sera supprimé de cet appareil.")
+        }
+    }
+}
+
+struct BatchOfflineDownloadButton: View {
+    let tracks: [Track]
+
+    @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
+    @EnvironmentObject private var player: PlayerEngine
+
+    var body: some View {
+        let p = theme.palette
+        let stats = offline.batchProgress(for: tracks)
+        let allDone = stats.total > 0 && stats.downloaded >= stats.total
+
+        Button {
+            if allDone {
+                player.showToast("Tous les titres sont déjà téléchargés")
+            } else if stats.isDownloading {
+                for t in tracks { offline.cancelDownload(t.id) }
+                player.showToast("Téléchargements annulés")
+            } else {
+                offline.downloadBatch(tracks, quality: library.downloadQuality) { msg in
+                    player.showToast(msg)
+                }
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(allDone ? p.accent.opacity(0.24) : p.cardFill)
+                    .frame(width: 44, height: 44)
+                    .overlay(
+                        Circle().strokeBorder(allDone ? p.accentLight.opacity(0.55) : p.edge, lineWidth: 1)
+                    )
+
+                if stats.isDownloading {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(max(0.05, stats.progress)))
+                        .stroke(p.accentLight, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 34, height: 34)
+                    Text("\(Int((stats.progress * 100).rounded()))%")
+                        .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                        .foregroundColor(p.accentLight)
+                } else {
+                    Image(systemName: allDone ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(allDone ? p.accentLight : p.textPrimary)
+                }
+            }
+        }
+        .disabled(tracks.isEmpty)
+        .buttonStyle(PressScaleStyle(scale: 0.90))
+        .accessibilityLabel(allDone ? "Disponible hors-ligne" : "Tout télécharger hors-ligne")
+    }
+}
+
 struct TrackRowView: View {
     let track: Track
     let index: Int?
@@ -147,30 +273,65 @@ struct TrackRowView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     private var isCurrent: Bool { player.current?.id == track.id }
 
     var body: some View {
         let p = theme.palette
-        TrackRowContent(
-            track: track,
-            index: index,
-            showNumber: showNumber,
-            isCurrent: isCurrent,
-            isPlaying: player.isPlaying,
-            isLiked: library.isLiked(track.id),
-            palette: p,
-            onPlay: onPlay,
-            onMenu: { nav.openTrackMenu(track, playlistId: playlistId) }
-        )
-        .equatable()
+        let isOffline = offline.isDownloaded(track.id)
+        HStack(spacing: 2) {
+            TrackRowContent(
+                track: track,
+                index: index,
+                showNumber: showNumber,
+                isCurrent: isCurrent,
+                isPlaying: player.isPlaying,
+                isLiked: library.isLiked(track.id),
+                isDownloaded: isOffline,
+                palette: p,
+                onPlay: onPlay
+            )
+            .equatable()
+
+            OfflineDownloadButton(track: track, compact: true, circleSize: 34)
+
+            Button {
+                nav.openTrackMenu(track, playlistId: playlistId)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(p.textMuted)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Options pour \(track.title)")
+        }
+        .padding(.trailing, 10)
         .contextMenu {
             Button {
                 let liked = library.toggleLike(track)
                 player.showToast(liked ? "Ajouté aux titres likés" : "Retiré des titres likés")
             } label: {
                 Label(library.isLiked(track.id) ? "Retirer des titres likés" : "Aimer", systemImage: library.isLiked(track.id) ? "heart.slash" : "heart")
+            }
+            if isOffline {
+                Button(role: .destructive) {
+                    offline.delete(track.id)
+                    player.showToast("Supprimé du stockage hors-ligne")
+                } label: {
+                    Label("Supprimer le téléchargement", systemImage: "trash")
+                }
+            } else {
+                Button {
+                    offline.download(track, quality: library.downloadQuality) { msg in
+                        player.showToast(msg)
+                    }
+                } label: {
+                    Label("Télécharger hors-ligne", systemImage: "arrow.down.circle")
+                }
             }
             Button { player.playNext(track) } label: {
                 Label("Lire ensuite", systemImage: "text.insert")
@@ -207,9 +368,9 @@ private struct TrackRowContent: View, Equatable {
     let isCurrent: Bool
     let isPlaying: Bool
     let isLiked: Bool
+    let isDownloaded: Bool
     let palette: ZSPalette
     let onPlay: () -> Void
-    let onMenu: () -> Void
 
     static func == (lhs: TrackRowContent, rhs: TrackRowContent) -> Bool {
         lhs.track == rhs.track
@@ -218,74 +379,67 @@ private struct TrackRowContent: View, Equatable {
             && lhs.isCurrent == rhs.isCurrent
             && lhs.isPlaying == rhs.isPlaying
             && lhs.isLiked == rhs.isLiked
+            && lhs.isDownloaded == rhs.isDownloaded
             && lhs.palette == rhs.palette
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: onPlay) {
-                HStack(spacing: 12) {
-                    if showNumber, let index {
-                        Group {
-                            if isCurrent {
-                                AnimatedEqualizer(isPlaying: isPlaying)
-                            } else {
-                                Text("\(index + 1)")
-                                    .font(.system(size: 14, weight: .medium).monospacedDigit())
-                                    .foregroundColor(palette.textMuted)
-                            }
-                        }
-                        .frame(width: 26, alignment: .center)
-                    } else {
-                        ZStack {
-                            CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
-                                .frame(width: 48, height: 48)
-                            if isCurrent {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.black.opacity(0.45))
-                                    .frame(width: 48, height: 48)
-                                AnimatedEqualizer(isPlaying: isPlaying)
-                            }
+        Button(action: onPlay) {
+            HStack(spacing: 12) {
+                if showNumber, let index {
+                    Group {
+                        if isCurrent {
+                            AnimatedEqualizer(isPlaying: isPlaying)
+                        } else {
+                            Text("\(index + 1)")
+                                .font(.system(size: 14, weight: .medium).monospacedDigit())
+                                .foregroundColor(palette.textMuted)
                         }
                     }
-
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(track.title)
-                            .font(.system(size: 15.5, weight: isCurrent ? .semibold : .medium))
-                            .foregroundColor(isCurrent ? palette.accentLight : palette.textPrimary)
-                            .lineLimit(1)
-                        HStack(spacing: 4) {
-                            if isLiked {
-                                Image(systemName: "heart.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(palette.accentLight)
-                            }
-                            Text(track.artist + (showNumber && track.seconds > 0 ? " · \(formatTime(Double(track.seconds)))" : ""))
-                                .font(.system(size: 13))
-                                .foregroundColor(palette.textMuted)
-                                .lineLimit(1)
+                    .frame(width: 26, alignment: .center)
+                } else {
+                    ZStack {
+                        CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
+                            .frame(width: 48, height: 48)
+                        if isCurrent {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.black.opacity(0.45))
+                                .frame(width: 48, height: 48)
+                            AnimatedEqualizer(isPlaying: isPlaying)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(track.title)
+                        .font(.system(size: 15.5, weight: isCurrent ? .semibold : .medium))
+                        .foregroundColor(isCurrent ? palette.accentLight : palette.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if isDownloaded {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(palette.accentLight)
+                        }
+                        if isLiked {
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(palette.accentLight)
+                        }
+                        Text(track.artist + (showNumber && track.seconds > 0 ? " · \(formatTime(Double(track.seconds)))" : ""))
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.textMuted)
+                            .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(PressScaleStyle(scale: 0.985))
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button(action: onMenu) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(palette.textMuted)
-                    .frame(width: 40, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Options pour \(track.title)")
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
+        .buttonStyle(PressScaleStyle(scale: 0.985))
+        .padding(.leading, 16)
         .padding(.vertical, 6)
     }
 }
@@ -534,6 +688,8 @@ struct CollectionDetailView: View {
                                         .overlay(Circle().strokeBorder(p.edge, lineWidth: 1))
                                 }
 
+                                BatchOfflineDownloadButton(tracks: page.tracks)
+
                                 Spacer()
 
                                 Button {
@@ -640,6 +796,7 @@ struct LocalCollectionView: View {
         case momentMix
         case forgotten
         case discoverWeekly
+        case downloads
         case playlist(id: String)
         case zsMix(ZSMix)
     }
@@ -649,11 +806,13 @@ struct LocalCollectionView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var showRenameAlert = false
     @State private var renameText = ""
     @State private var showDeleteConfirm = false
+    @State private var showClearDownloadsConfirm = false
     @State private var computedMixTracks: [Track]? = nil
     @State private var mixLoading = false
 
@@ -672,6 +831,7 @@ struct LocalCollectionView: View {
         case .momentMix: return DayMoment.current().titleFR
         case .forgotten: return "Favoris oubliés"
         case .discoverWeekly: return "Découvertes de la semaine"
+        case .downloads: return "Téléchargements"
         case .playlist: return playlist?.title ?? "Playlist"
         case .zsMix(let mix): return mix.title
         }
@@ -685,6 +845,7 @@ struct LocalCollectionView: View {
         case .momentMix: return library.momentMixTracks()
         case .forgotten: return library.forgottenTracks()
         case .discoverWeekly: return computedMixTracks ?? library.discoverWeeklyTracks
+        case .downloads: return offline.tracks
         case .playlist: return playlist?.tracks ?? []
         case .zsMix(let mix): return computedMixTracks ?? mix.tracks
         }
@@ -698,6 +859,7 @@ struct LocalCollectionView: View {
         case .momentMix: return PlaySource(title: DayMoment.current().titleFR, kind: .mix, id: "moment")
         case .forgotten: return PlaySource(title: "Favoris oubliés", kind: .mix, id: "forgotten")
         case .discoverWeekly: return PlaySource(title: "Découvertes de la semaine", kind: .mix, id: "discover-weekly")
+        case .downloads: return PlaySource(title: "Téléchargements", kind: .downloads, id: "downloads")
         case .playlist(let id): return PlaySource(title: title, kind: .local, id: id)
         case .zsMix(let mix): return PlaySource(title: mix.title, kind: .mix, id: mix.id)
         }
@@ -729,7 +891,11 @@ struct LocalCollectionView: View {
                             .multilineTextAlignment(.center)
                     }
 
-                    if !tracks.isEmpty {
+                    if case .downloads = mode {
+                        Text("\(pluralFR(tracks.count, "titre")) · \(formatStorageBytes(offline.totalBytes))")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(p.accentLight)
+                    } else if !tracks.isEmpty {
                         Text("\(pluralFR(tracks.count, "titre")) · \(formatTotalDuration(tracks))")
                             .font(.system(size: 13))
                             .foregroundColor(p.textMuted)
@@ -737,6 +903,11 @@ struct LocalCollectionView: View {
 
                     if !tracks.isEmpty {
                         HStack(spacing: 12) {
+                            if case .downloads = mode {
+                                EmptyView()
+                            } else {
+                                BatchOfflineDownloadButton(tracks: tracks)
+                            }
                             Spacer()
                             Button {
                                 let idx = Int.random(in: 0..<tracks.count)
@@ -868,6 +1039,20 @@ struct LocalCollectionView: View {
                         player.showToast("Historique effacé")
                     }
                     .foregroundColor(p.accentLight)
+                } else if case .downloads = mode, !tracks.isEmpty {
+                    Button("Tout vider", role: .destructive) {
+                        showClearDownloadsConfirm = true
+                    }
+                    .foregroundColor(Color.red.opacity(0.9))
+                    .alert("Supprimer tous les téléchargements ?", isPresented: $showClearDownloadsConfirm) {
+                        Button("Annuler", role: .cancel) {}
+                        Button("Tout supprimer", role: .destructive) {
+                            offline.deleteAll()
+                            player.showToast("Téléchargements supprimés")
+                        }
+                    } message: {
+                        Text("\(pluralFR(offline.entries.count, "titre")) (\(formatStorageBytes(offline.totalBytes))) seront supprimés de l'appareil.")
+                    }
                 }
             }
         }
@@ -906,6 +1091,7 @@ struct LocalCollectionView: View {
         case .momentMix: return "Ton historique à cette heure de la journée apparaîtra ici."
         case .forgotten: return "Tes anciens coups de cœur mis de côté reviendront ici."
         case .discoverWeekly: return "Écoute ou like quelques titres pour débloquer tes Découvertes de la semaine."
+        case .downloads: return "Télécharge des titres, albums ou playlists avec la flèche ↓ pour les écouter sans connexion."
         case .playlist: return "Ajoute des titres avec ⋯ puis « Ajouter à une playlist »."
         case .zsMix: return "Écoute quelques titres pour générer ton mix personnalisé."
         }
@@ -934,6 +1120,10 @@ struct LocalCollectionView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(LinearGradient(colors: [p.violet.opacity(0.85), Color(red: 0.08, green: 0.12, blue: 0.25)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay(Image(systemName: "clock.arrow.circlepath").font(.system(size: 60)).foregroundColor(.white))
+        case .downloads:
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [p.accent, Color(red: 0.06, green: 0.22, blue: 0.58)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: 64)).foregroundColor(.white))
         case .discoverWeekly:
             ZStack(alignment: .bottomLeading) {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1244,6 +1434,7 @@ struct TrackActionSheet: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
     @Environment(\.dismiss) private var dismiss
 
@@ -1291,6 +1482,40 @@ struct TrackActionSheet: View {
                         ) {
                             player.dislikeAndSkip(track)
                             dismiss()
+                        }
+
+                        if offline.isDownloaded(track.id) {
+                            sheetAction(
+                                icon: "trash",
+                                tint: .red.opacity(0.85),
+                                label: "Supprimer du stockage hors-ligne",
+                                isDanger: true
+                            ) {
+                                offline.delete(track.id)
+                                player.showToast("Téléchargement supprimé")
+                                dismiss()
+                            }
+                        } else if offline.isDownloading(track.id) {
+                            sheetAction(
+                                icon: "xmark.circle",
+                                tint: p.accentLight,
+                                label: "Annuler le téléchargement"
+                            ) {
+                                offline.cancelDownload(track.id)
+                                player.showToast("Téléchargement annulé")
+                                dismiss()
+                            }
+                        } else {
+                            sheetAction(
+                                icon: "arrow.down.circle",
+                                tint: p.accentLight,
+                                label: "Télécharger hors-ligne"
+                            ) {
+                                offline.download(track, quality: library.downloadQuality) { msg in
+                                    player.showToast(msg)
+                                }
+                                dismiss()
+                            }
                         }
 
                         sheetAction(icon: "text.insert", tint: p.textMuted, label: "Lire ensuite") {

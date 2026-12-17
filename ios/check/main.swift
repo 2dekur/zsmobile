@@ -385,4 +385,31 @@ for i in 1..<smartMix.count {
     }
 }
 
+// 11. Offline models & formatting checks
+precondition(formatStorageBytes(0) == "0 Mo", "formatStorageBytes(0) failed")
+precondition(formatStorageBytes(5_242_880) == "5,0 Mo", "formatStorageBytes(5MB) failed: \(formatStorageBytes(5_242_880))")
+precondition(formatStorageBytes(1_610_612_736) == "1,50 Go", "formatStorageBytes(1.5GB) failed: \(formatStorageBytes(1_610_612_736))")
+let offlineLyrics = LyricsResult(synced: [LyricLine(id: 0, time: 1.5, text: "Test")], plain: "Test")
+let offlineEntry = OfflineTrackEntry(
+    track: likedTrack,
+    audioFileName: "rec_like.m4a",
+    coverFileName: "rec_like.cover.jpg",
+    lyricsFileName: "rec_like.lyrics.json",
+    codec: "AAC",
+    kbps: 256,
+    sampleRate: 44100,
+    qualityRaw: AudioQuality.zs.rawValue,
+    audioBytes: 3_500_000,
+    coverBytes: 50_000,
+    lyricsBytes: 1_200
+)
+precondition(offlineEntry.totalBytes == 3_551_200, "OfflineTrackEntry totalBytes failed")
+let offlineIndex = OfflineLibraryIndex(schemaVersion: 1, entries: [offlineEntry])
+let encOffline = try JSONEncoder().encode(offlineIndex)
+let decOffline = try JSONDecoder().decode(OfflineLibraryIndex.self, from: encOffline)
+precondition(decOffline.entries.count == 1 && decOffline.entries[0].id == "rec_like", "OfflineLibraryIndex round-trip failed")
+let encLyrics = try JSONEncoder().encode(offlineLyrics)
+let decLyrics = try JSONDecoder().decode(LyricsResult.self, from: encLyrics)
+precondition(decLyrics.synced?.first?.text == "Test", "LyricsResult Codable round-trip failed")
+
 print("all iOS core checks ok")

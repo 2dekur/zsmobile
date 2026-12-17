@@ -13,6 +13,7 @@ enum CollectionKind: String, Codable, Hashable, Sendable {
     case search
     case radio
     case shelf
+    case downloads
 
     var labelFR: String {
         switch self {
@@ -27,6 +28,7 @@ enum CollectionKind: String, Codable, Hashable, Sendable {
         case .search: return "Recherche"
         case .radio: return "Radio"
         case .shelf: return "Sélection"
+        case .downloads: return "Téléchargements"
         }
     }
 }
@@ -420,13 +422,13 @@ struct SearchResults: Hashable, Sendable {
     let playlists: [CollectionItem]
 }
 
-struct LyricLine: Identifiable, Hashable, Sendable {
+struct LyricLine: Identifiable, Codable, Hashable, Sendable {
     let id: Int
     let time: Double
     let text: String
 }
 
-struct LyricsResult: Hashable, Sendable {
+struct LyricsResult: Codable, Hashable, Sendable {
     let synced: [LyricLine]?
     let plain: String?
 }
@@ -641,6 +643,81 @@ func formatTotalDuration(_ tracks: [Track]) -> String {
 
 func pluralFR(_ count: Int, _ word: String) -> String {
     "\(count) \(word)\(count > 1 ? "s" : "")"
+}
+
+struct OfflineTrackEntry: Identifiable, Codable, Hashable, Sendable {
+    var id: String { track.id }
+    let track: Track
+    let audioFileName: String
+    let coverFileName: String?
+    let lyricsFileName: String?
+    let codec: String
+    let kbps: Int
+    let sampleRate: Int
+    let qualityRaw: String
+    let audioBytes: Int64
+    let coverBytes: Int64
+    let lyricsBytes: Int64
+    let downloadedAt: Date
+
+    var totalBytes: Int64 {
+        max(0, audioBytes) + max(0, coverBytes) + max(0, lyricsBytes)
+    }
+
+    init(
+        track: Track,
+        audioFileName: String,
+        coverFileName: String? = nil,
+        lyricsFileName: String? = nil,
+        codec: String = "AAC",
+        kbps: Int = 128,
+        sampleRate: Int = 44100,
+        qualityRaw: String = AudioQuality.zs.rawValue,
+        audioBytes: Int64 = 0,
+        coverBytes: Int64 = 0,
+        lyricsBytes: Int64 = 0,
+        downloadedAt: Date = Date()
+    ) {
+        self.track = track
+        self.audioFileName = audioFileName
+        self.coverFileName = coverFileName
+        self.lyricsFileName = lyricsFileName
+        self.codec = codec
+        self.kbps = kbps
+        self.sampleRate = sampleRate
+        self.qualityRaw = qualityRaw
+        self.audioBytes = audioBytes
+        self.coverBytes = coverBytes
+        self.lyricsBytes = lyricsBytes
+        self.downloadedAt = downloadedAt
+    }
+}
+
+struct OfflineLibraryIndex: Codable, Hashable, Sendable {
+    var schemaVersion: Int = 1
+    var entries: [OfflineTrackEntry] = []
+
+    init(schemaVersion: Int = 1, entries: [OfflineTrackEntry] = []) {
+        self.schemaVersion = schemaVersion
+        self.entries = entries
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        entries = try c.decodeIfPresent([OfflineTrackEntry].self, forKey: .entries) ?? []
+    }
+}
+
+func formatStorageBytes(_ bytes: Int64) -> String {
+    guard bytes > 0 else { return "0 Mo" }
+    let gb = 1_073_741_824.0
+    let mb = 1_048_576.0
+    let d = Double(bytes)
+    if d >= gb {
+        return String(format: "%.2f Go", d / gb).replacingOccurrences(of: ".", with: ",")
+    }
+    return String(format: "%.1f Mo", max(0.1, d / mb)).replacingOccurrences(of: ".", with: ",")
 }
 
 func sizedThumb(_ url: String, px: Int) -> String {

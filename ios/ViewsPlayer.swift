@@ -9,6 +9,7 @@ struct FloatingLiquidTabBar: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var nav: NavigationCoordinator
 
+    @Namespace private var tabGlassNS
     @State private var isDragging = false
     @State private var dragCenterX: CGFloat? = nil
     @State private var hoveredTab: AppTab? = nil
@@ -27,18 +28,24 @@ struct FloatingLiquidTabBar: View {
                     .frame(height: barHeight)
                     .frame(maxWidth: 420)
                     .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
+                    .scaleEffect(isDragging ? 1.018 : 1.0)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
             }
         } else {
             tabBarContent(p: p, tabs: tabs, nativeGlass: false)
                 .frame(height: barHeight)
                 .frame(maxWidth: 420)
                 .background(LiquidGlassSurface(cornerRadius: 29, isElevated: true))
+                .scaleEffect(isDragging ? 1.018 : 1.0)
+                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
         }
         #else
         tabBarContent(p: p, tabs: tabs, nativeGlass: false)
             .frame(height: barHeight)
             .frame(maxWidth: 420)
             .background(LiquidGlassSurface(cornerRadius: 29, isElevated: true))
+            .scaleEffect(isDragging ? 1.018 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
         #endif
     }
 
@@ -58,27 +65,20 @@ struct FloatingLiquidTabBar: View {
                 let lensH: CGFloat = isDragging ? 60 : 48
 
                 if nativeGlass {
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: isDragging
-                                    ? [Color.white.opacity(0.24), p.accent.opacity(0.18), Color.white.opacity(0.08)]
-                                    : [Color.white.opacity(0.15), Color.white.opacity(0.06)],
-                                startPoint: .top,
-                                endPoint: .bottom
+                    #if compiler(>=6.2)
+                    if #available(iOS 26.0, *) {
+                        Color.clear
+                            .frame(width: lensW, height: lensH)
+                            .glassEffect(
+                                .regular.tint(p.accent.opacity(isDragging ? 0.28 : 0.14)).interactive(),
+                                in: Capsule(style: .continuous)
                             )
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    Color.white.opacity(isDragging ? 0.52 : 0.16),
-                                    lineWidth: isDragging ? 1.1 : 0.65
-                                )
-                        )
-                        .frame(width: lensW, height: lensH)
-                        .offset(x: lensX - width / 2)
-                        .animation(isDragging ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: lensX)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+                            .glassEffectID("tabLens", in: tabGlassNS)
+                            .offset(x: lensX - width / 2)
+                            .animation(isDragging ? nil : .spring(response: 0.26, dampingFraction: 0.80), value: lensX)
+                            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+                    }
+                    #endif
                 } else {
                     Capsule(style: .continuous)
                         .fill(
@@ -207,6 +207,7 @@ struct MiniPlayerBar: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @State private var dragX: CGFloat = 0
@@ -239,7 +240,7 @@ struct MiniPlayerBar: View {
                                     .foregroundColor(p.textMuted)
                                     .lineLimit(1)
                                 if let meta = player.streamMeta {
-                                    Text("· \(meta.effectiveQuality.shortLabel)")
+                                    Text((meta.networkLabel == "Hors-ligne" ? "· Hors-ligne · " : "· ") + meta.effectiveQuality.shortLabel)
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundColor(p.accentLight)
                                         .lineLimit(1)
@@ -323,6 +324,7 @@ struct FullPlayerView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @State private var showLyrics = false
@@ -433,6 +435,8 @@ struct FullPlayerView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
+                                OfflineDownloadButton(track: track, compact: false, circleSize: 40)
+
                                 Button {
                                     let liked = library.toggleLike(track)
                                     if liked { player.notifyLiked(track) }
@@ -448,10 +452,11 @@ struct FullPlayerView: View {
 
                             HStack(spacing: 8) {
                                 if let meta = player.streamMeta {
+                                    let isOfflineStream = meta.networkLabel == "Hors-ligne"
                                     HStack(spacing: 6) {
-                                        Image(systemName: meta.effectiveQuality == .zs ? "sparkles" : "waveform")
+                                        Image(systemName: isOfflineStream ? "arrow.down.circle.fill" : (meta.effectiveQuality == .zs ? "sparkles" : "waveform"))
                                             .font(.system(size: 11, weight: .bold))
-                                        Text("\(meta.effectiveQuality.title) · \(meta.codec) \(meta.kbps) kbps")
+                                        Text((isOfflineStream ? "Hors-ligne · " : "") + "\(meta.effectiveQuality.title) · \(meta.codec) \(meta.kbps) kbps")
                                             .font(.system(size: 11.5, weight: .semibold))
                                             .lineLimit(1)
                                     }
@@ -737,6 +742,16 @@ struct FullPlayerView: View {
     }
 
     private func loadLyrics(for track: Track) async {
+        if let local = offline.localLyrics(for: track.id) {
+            lyrics = local
+            lyricsLoading = false
+            return
+        }
+        if library.offlineMode {
+            lyrics = nil
+            lyricsLoading = false
+            return
+        }
         lyricsLoading = true
         lyrics = nil
         let res = await LyricsService.fetch(for: track)

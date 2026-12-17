@@ -19,6 +19,8 @@ struct UserPreferencesSnapshot: Codable, Hashable {
     var playbackSpeed: Double?
     var dataSaver: Bool?
     var keepScreenAwakeLyrics: Bool?
+    var offlineMode: Bool?
+    var downloadQuality: String?
 
     init() {}
 
@@ -40,6 +42,8 @@ struct UserPreferencesSnapshot: Codable, Hashable {
         playbackSpeed = try c.decodeIfPresent(Double.self, forKey: .playbackSpeed)
         dataSaver = try c.decodeIfPresent(Bool.self, forKey: .dataSaver)
         keepScreenAwakeLyrics = try c.decodeIfPresent(Bool.self, forKey: .keepScreenAwakeLyrics)
+        offlineMode = try c.decodeIfPresent(Bool.self, forKey: .offlineMode)
+        downloadQuality = try c.decodeIfPresent(String.self, forKey: .downloadQuality)
     }
 }
 
@@ -165,6 +169,12 @@ final class LibraryStore: ObservableObject {
     @Published var keepScreenAwakeLyrics: Bool {
         didSet { UserDefaults.standard.set(keepScreenAwakeLyrics, forKey: "zs.awakeLyrics"); onPrefChanged() }
     }
+    @Published var offlineMode: Bool {
+        didSet { UserDefaults.standard.set(offlineMode, forKey: "zs.offlineMode"); onPrefChanged() }
+    }
+    @Published var downloadQuality: AudioQuality {
+        didSet { UserDefaults.standard.set(downloadQuality.rawValue, forKey: "zs.downloadQuality"); onPrefChanged() }
+    }
 
     private let fileURL: URL
     private let backupURL: URL
@@ -256,6 +266,14 @@ final class LibraryStore: ObservableObject {
             ?? snap?.dataSaver ?? fileSnap?.dataSaver ?? false
         self.keepScreenAwakeLyrics = UserDefaults.standard.object(forKey: "zs.awakeLyrics") as? Bool
             ?? snap?.keepScreenAwakeLyrics ?? fileSnap?.keepScreenAwakeLyrics ?? true
+        self.offlineMode = UserDefaults.standard.object(forKey: "zs.offlineMode") as? Bool
+            ?? snap?.offlineMode ?? fileSnap?.offlineMode ?? false
+        let dlRaw = UserDefaults.standard.string(forKey: "zs.downloadQuality")
+            ?? snap?.downloadQuality
+            ?? fileSnap?.downloadQuality
+            ?? AudioQuality.zs.rawValue
+        let parsedDl = AudioQuality(rawValue: dlRaw) ?? .zs
+        self.downloadQuality = parsedDl == .auto ? .zs : parsedDl
 
         if let payload = loadedResult.payload {
             applyPayload(payload)
@@ -335,6 +353,8 @@ final class LibraryStore: ObservableObject {
         s.playbackSpeed = playbackSpeed
         s.dataSaver = dataSaver
         s.keepScreenAwakeLyrics = keepScreenAwakeLyrics
+        s.offlineMode = offlineMode
+        s.downloadQuality = downloadQuality.rawValue
         return s
     }
 

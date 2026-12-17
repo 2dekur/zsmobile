@@ -3,6 +3,8 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     var body: some View {
@@ -10,14 +12,70 @@ struct RootView: View {
             TabStacksHost()
             FloatingDockOverlay()
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if library.offlineMode {
+                OfflineModeTopBanner(
+                    count: offline.entries.count,
+                    onOpenDownloads: {
+                        nav.tab = .library
+                        nav.libraryPath = NavigationPath()
+                        nav.libraryPath.append(NavigationRoute.downloads)
+                    },
+                    onDisable: {
+                        Haptics.light()
+                        library.offlineMode = false
+                    }
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.30, dampingFraction: 0.85), value: library.offlineMode)
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .modifier(ModalHostsModifier())
+    }
+}
+
+private struct OfflineModeTopBanner: View {
+    let count: Int
+    let onOpenDownloads: () -> Void
+    let onDisable: () -> Void
+
+    @EnvironmentObject private var theme: ThemeManager
+
+    var body: some View {
+        let p = theme.palette
+        HStack(spacing: 10) {
+            Button(action: onOpenDownloads) {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(p.accentLight)
+                    Text("Mode hors-ligne actif · \(pluralFR(count, "titre"))")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(p.textPrimary)
+                        .lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Button("Désactiver", action: onDisable)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(p.accentLight)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .zsGlassSurface(cornerRadius: 16, isCapsule: true, interactive: true, tint: p.accent.opacity(0.22), isElevated: true)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
     }
 }
 
 private struct ModalHostsModifier: ViewModifier {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var nav: NavigationCoordinator
 
@@ -27,6 +85,7 @@ private struct ModalHostsModifier: ViewModifier {
                 FullPlayerView()
                     .environmentObject(theme)
                     .environmentObject(library)
+                    .environmentObject(offline)
                     .environmentObject(player)
                     .environmentObject(player.clock)
                     .environmentObject(nav)
@@ -38,6 +97,7 @@ private struct ModalHostsModifier: ViewModifier {
                 SheetPresenter(sheet: sheet)
                     .environmentObject(theme)
                     .environmentObject(library)
+                    .environmentObject(offline)
                     .environmentObject(player)
                     .environmentObject(player.clock)
                     .environmentObject(nav)
@@ -163,6 +223,8 @@ private struct TabStacksHost: View {
             LocalCollectionView(mode: .discoverWeekly)
         case .zsMix(let mix):
             LocalCollectionView(mode: .zsMix(mix))
+        case .downloads:
+            LocalCollectionView(mode: .downloads)
         }
     }
 }
@@ -187,16 +249,19 @@ private struct ToastBanner: View {
 struct ZsoundApp: App {
     @StateObject private var theme: ThemeManager
     @StateObject private var library: LibraryStore
+    @StateObject private var offline: OfflineStore
     @StateObject private var player: PlayerEngine
     @StateObject private var nav: NavigationCoordinator
 
     init() {
         let tm = ThemeManager()
         let lib = LibraryStore()
-        let eng = PlayerEngine(library: lib)
+        let off = OfflineStore()
+        let eng = PlayerEngine(library: lib, offline: off)
         let coord = NavigationCoordinator()
         _theme = StateObject(wrappedValue: tm)
         _library = StateObject(wrappedValue: lib)
+        _offline = StateObject(wrappedValue: off)
         _player = StateObject(wrappedValue: eng)
         _nav = StateObject(wrappedValue: coord)
     }
@@ -206,6 +271,7 @@ struct ZsoundApp: App {
             RootView()
                 .environmentObject(theme)
                 .environmentObject(library)
+                .environmentObject(offline)
                 .environmentObject(player)
                 .environmentObject(player.clock)
                 .environmentObject(nav)

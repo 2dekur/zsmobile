@@ -215,6 +215,7 @@ struct LiquidGlassSurface: View {
     @EnvironmentObject private var theme: ThemeManager
     var cornerRadius: CGFloat = 28
     var isElevated: Bool = true
+    var accentTint: Color? = nil
 
     var body: some View {
         let p = theme.palette
@@ -222,12 +223,18 @@ struct LiquidGlassSurface: View {
         shape
             .fill(.ultraThinMaterial)
             .overlay(shape.fill(p.glassTint))
+            .overlay {
+                if let accentTint {
+                    shape.fill(accentTint.opacity(0.14))
+                }
+            }
             .overlay(
                 LinearGradient(
                     colors: [
-                        Color.white.opacity(p.isOLED ? 0.11 : 0.15),
-                        Color.white.opacity(0.02),
+                        Color.white.opacity(p.isOLED ? 0.14 : 0.19),
+                        Color.white.opacity(0.03),
                         .clear,
+                        p.accentLight.opacity(p.isOLED ? 0.04 : 0.07),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -238,19 +245,19 @@ struct LiquidGlassSurface: View {
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(p.isOLED ? 0.30 : 0.36),
-                            Color.white.opacity(0.07),
-                            p.accentLight.opacity(p.isOLED ? 0.12 : 0.22),
+                            Color.white.opacity(p.isOLED ? 0.36 : 0.44),
+                            Color.white.opacity(0.09),
+                            p.accentLight.opacity(p.isOLED ? 0.18 : 0.28),
                         ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.9
+                    lineWidth: 0.95
                 )
             )
             .shadow(
-                color: Color.black.opacity(isElevated ? (p.isOLED ? 0.65 : 0.45) : 0),
-                radius: isElevated ? 18 : 0,
+                color: Color.black.opacity(isElevated ? (p.isOLED ? 0.72 : 0.48) : 0),
+                radius: isElevated ? 20 : 0,
                 x: 0,
                 y: isElevated ? 10 : 0
             )
@@ -409,8 +416,15 @@ actor ImageLoader {
     }
 
     func load(_ urlString: String) async -> UIImage? {
-        guard !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
+        guard !urlString.isEmpty else { return nil }
         if let hit = Self.memoryCache.object(forKey: urlString as NSString) { return hit }
+        if let localData = OfflineStore.localCoverData(for: urlString),
+           let raw = UIImage(data: localData) {
+            let decoded = raw.preparingForDisplay() ?? raw
+            Self.memoryCache.setObject(decoded, forKey: urlString as NSString, cost: localData.count)
+            return decoded
+        }
+        guard let url = URL(string: urlString) else { return nil }
         if let running = inFlight[urlString] { return await running.value }
 
         let session = self.session

@@ -4,6 +4,7 @@ import UIKit
 
 private enum LibraryFilter: String, CaseIterable, Identifiable {
     case all = "Tout"
+    case downloads = "Téléchargements"
     case playlists = "Playlists"
     case albums = "Albums"
     case artists = "Artistes"
@@ -14,6 +15,7 @@ struct LibraryView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @Namespace private var libAnimNS
@@ -25,6 +27,7 @@ struct LibraryView: View {
         library.saved.filter { col in
             switch filter {
             case .all: return true
+            case .downloads: return false
             case .playlists: return col.kind == .playlist
             case .albums: return col.kind == .album
             case .artists: return col.kind == .artist
@@ -94,6 +97,52 @@ struct LibraryView: View {
                 }
 
                 LazyVStack(spacing: 2) {
+                    if filter == .all || filter == .downloads {
+                        Button {
+                            nav.push(.downloads)
+                        } label: {
+                            HStack(spacing: 12) {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(LinearGradient(colors: [p.accent, Color(red: 0.06, green: 0.22, blue: 0.58)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 52, height: 52)
+                                    .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: 21)).foregroundColor(.white))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Téléchargements")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("\(pluralFR(offline.entries.count, "titre")) · \(formatStorageBytes(offline.totalBytes))")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(p.accentLight)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(p.textMuted)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressScaleStyle(scale: 0.985))
+                    }
+
+                    if filter == .downloads {
+                        if offline.entries.isEmpty {
+                            Text("Télécharge des titres ou playlists avec ↓ pour les retrouver ici hors connexion.")
+                                .font(.system(size: 14))
+                                .foregroundColor(p.textMuted)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 32)
+                                .padding(.top, 28)
+                        } else {
+                            let dlTracks = offline.tracks
+                            ForEach(Array(dlTracks.enumerated()), id: \.element.id) { idx, track in
+                                TrackRowView(track: track, index: idx) {
+                                    player.playList(dlTracks, startAt: idx, source: PlaySource(title: "Téléchargements", kind: .downloads, id: "downloads"))
+                                }
+                            }
+                        }
+                    }
+
                     if filter == .all || filter == .playlists {
                         Button {
                             nav.push(.liked)
@@ -340,12 +389,14 @@ struct SettingsView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @State private var cacheBytes: Int = 0
     @State private var confirmClearHistory = false
     @State private var confirmClearSearches = false
     @State private var confirmRestoreBackup = false
+    @State private var confirmDeleteAllOffline = false
 #if !TESTFLIGHT
     @State private var updateStatus: String = "Vérification…"
     @State private var latestRemoteVersion: String? = nil
@@ -772,7 +823,73 @@ struct SettingsView: View {
                         }
                     }
 
-                    // 4. Stockage & Données
+                    // 5. Stockage / Hors-ligne
+                    settingsGroup(title: "Stockage / Hors-ligne", p: p) {
+                        Toggle(isOn: $library.offlineMode) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Mode hors-ligne")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Bloque le streaming réseau et n'affiche que les titres téléchargés")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
+                        offlineQualitySelector(p: p)
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            nav.tab = .library
+                            nav.libraryPath = NavigationPath()
+                            nav.libraryPath.append(NavigationRoute.downloads)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Espace hors-ligne utilisé")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("\(formatStorageBytes(offline.totalBytes)) · \(pluralFR(offline.entries.count, "titre"))")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(p.accentLight)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(p.textMuted)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        if !offline.entries.isEmpty {
+                            Divider().background(p.edge)
+                            Button {
+                                confirmDeleteAllOffline = true
+                            } label: {
+                                HStack {
+                                    Text("Supprimer tous les téléchargements")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(Color.red.opacity(0.9))
+                                    Spacer()
+                                    Image(systemName: "trash.fill")
+                                        .foregroundColor(Color.red.opacity(0.8))
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                        }
+                    }
+
+                    // 6. Stockage & Données
                     settingsGroup(title: "Stockage & Données", p: p) {
                         Button {
                             if let json = library.exportBackupJSON() {
@@ -960,6 +1077,15 @@ struct SettingsView: View {
                 }
             }
         }
+        .alert("Tout supprimer ?", isPresented: $confirmDeleteAllOffline) {
+            Button("Annuler", role: .cancel) {}
+            Button("Tout supprimer", role: .destructive) {
+                offline.deleteAll()
+                player.showToast("Tous les téléchargements ont été supprimés")
+            }
+        } message: {
+            Text("\(pluralFR(offline.entries.count, "titre")) hors-ligne (\(formatStorageBytes(offline.totalBytes))) seront supprimés de l'appareil.")
+        }
     }
 
     private func settingsGroup<Content: View>(title: String, p: ZSPalette, @ViewBuilder content: () -> Content) -> some View {
@@ -1033,6 +1159,61 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(PressScaleStyle())
+    }
+
+    private func offlineQualitySelector(p: ZSPalette) -> some View {
+        let choices: [AudioQuality] = [.low, .normal, .zs]
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Qualité des téléchargements")
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundColor(p.textPrimary)
+                Spacer()
+                Text(library.downloadQuality.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(p.accentLight)
+            }
+            VStack(spacing: 6) {
+                ForEach(choices) { q in
+                    let isOn = library.downloadQuality == q
+                    Button {
+                        Haptics.selection()
+                        library.downloadQuality = q
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: q == .zs ? "sparkles" : (isOn ? "largecircle.fill.circle" : "circle"))
+                                .font(.system(size: 16))
+                                .foregroundColor(isOn ? p.accentLight : p.textMuted)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(q.title)
+                                    .font(.system(size: 14.5, weight: isOn ? .bold : .medium))
+                                    .foregroundColor(isOn ? p.textPrimary : p.textSecondary)
+                                Text(q.spec)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                            Spacer()
+                            if isOn {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(p.accentLight)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(isOn ? p.accent.opacity(0.18) : Color.white.opacity(0.03))
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(isOn ? p.accentLight.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PressScaleStyle(scale: 0.98))
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private func qualitySelector(title: String, selection: Binding<AudioQuality>, p: ZSPalette) -> some View {
@@ -1197,25 +1378,6 @@ struct SettingsView: View {
             Divider().background(p.edge)
 
             Button {
-                openSourceURL(scheme: "sidestore://source?url=")
-            } label: {
-                HStack {
-                    Label("Ajouter la source dans SideStore (Sans PC)", systemImage: "arrow.triangle.2.circlepath.circle.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(p.accentLight)
-                    Spacer()
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(p.textMuted)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-            }
-
-            Divider().background(p.edge)
-
-            Button {
                 openSourceURL(scheme: "altstore://source?url=")
             } label: {
                 HStack {
@@ -1315,7 +1477,7 @@ struct SettingsView: View {
                 if otaManifestURL != nil {
                     updateStatus = "Mise à jour v\(remoteVer) prête à installer en 1 clic (Sans PC)"
                 } else {
-                    updateStatus = "Mise à jour v\(remoteVer) prête (SideStore / AltStore)"
+                    updateStatus = "Ouvre AltStore pour installer la v\(remoteVer) (actuelle : v\(appVersion))"
                 }
             } else {
                 updateStatus = "À jour · v\(appVersion) (build \(appBuild))"
