@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.8",
+          "buildVersion": "8",
+          "date": "2026-12-17",
+          "localizedDescription": "Zsound v0.0.8 : vrai mode hors-ligne complet (téléchargement local des titres, albums et playlists avec pochettes, paroles synchronisées et respect du palier ZS Quality ; lecture locale prioritaire à zéro data compatible crossfade ; interrupteur Mode hors-ligne avec bandeau discret et filtre Téléchargements dans Bibliothèque ; gestion du stockage en Mo/Go avec suppression individuelle ou globale) et Liquid Glass perfectionné haute fluidité 60/120 Hz.",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.8/Zsound.ipa",
+          "size": 2698478,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.7",
           "buildVersion": "7",
           "date": "2026-12-17",
@@ -91,11 +100,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.7",
+      "version": "0.0.8",
       "versionDate": "2026-12-17",
-      "versionDescription": "Edition de Noël Zsound v0.0.7 : nouvelle icône Noël, transition visuelle et audio instantanée dès le début du fondu enchaîné (façon Spotify), menu déroulant pour la vitesse de lecture en plein écran, préchargement proactif des titres et pochettes (démarrage instantané), ZS Quality Hi-Fi amélioré avec consommation Mo/h affichée, mentions simplifiées Audio & Paroles ZS, et support des mises à jour sans PC (OTA Ad-Hoc & SideStore).",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.7/Zsound.ipa",
-      "size": 2535234
+      "versionDescription": "Zsound v0.0.8 : vrai mode hors-ligne complet (téléchargement local des titres, albums et playlists avec pochettes, paroles synchronisées et respect du palier ZS Quality ; lecture locale prioritaire à zéro data compatible crossfade ; interrupteur Mode hors-ligne avec bandeau discret et filtre Téléchargements dans Bibliothèque ; gestion du stockage en Mo/Go avec suppression individuelle ou globale) et Liquid Glass perfectionné haute fluidité 60/120 Hz.",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.8/Zsound.ipa",
+      "size": 2698478
     }
   ],
   "news": []
