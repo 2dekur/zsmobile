@@ -204,51 +204,28 @@ jobs:
             cp Zsound-ota.ipa release_files/Zsound-ota.ipa
 
             mkdir -p ota
-            cat > ota/manifest.plist <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>items</key>
-  <array>
-    <dict>
-      <key>assets</key>
-      <array>
-        <dict>
-          <key>kind</key>
-          <string>software-package</string>
-          <key>url</key>
-          <string>https://github.com/2dekur/zsmobile/releases/download/${TAG}/Zsound-ota.ipa</string>
-        </dict>
-        <dict>
-          <key>kind</key>
-          <string>display-image</string>
-          <key>url</key>
-          <string>https://raw.githubusercontent.com/2dekur/zsmobile/main/icon-512.png</string>
-        </dict>
-        <dict>
-          <key>kind</key>
-          <string>full-size-image</string>
-          <key>url</key>
-          <string>https://raw.githubusercontent.com/2dekur/zsmobile/main/icon-512.png</string>
-        </dict>
-      </array>
-      <key>metadata</key>
-      <dict>
-        <key>bundle-identifier</key>
-        <string>app.zsound.proto</string>
-        <key>bundle-version</key>
-        <string>${VERSION}</string>
-        <key>kind</key>
-        <string>software</string>
-        <key>title</key>
-        <string>Zsound</string>
-      </dict>
-    </dict>
-  </array>
-</dict>
-</plist>
-PLIST
+            VERSION="$VERSION" TAG="$TAG" python3 - <<'PY'
+            import os, plistlib
+            tag = os.environ["TAG"]
+            ver = os.environ["VERSION"]
+            manifest = {
+                "items": [{
+                    "assets": [
+                        {"kind": "software-package", "url": f"https://github.com/2dekur/zsmobile/releases/download/{tag}/Zsound-ota.ipa"},
+                        {"kind": "display-image", "url": "https://raw.githubusercontent.com/2dekur/zsmobile/main/icon-512.png"},
+                        {"kind": "full-size-image", "url": "https://raw.githubusercontent.com/2dekur/zsmobile/main/icon-512.png"},
+                    ],
+                    "metadata": {
+                        "bundle-identifier": "app.zsound.proto",
+                        "bundle-version": ver,
+                        "kind": "software",
+                        "title": "Zsound",
+                    },
+                }]
+            }
+            with open("ota/manifest.plist", "wb") as f:
+                plistlib.dump(manifest, f)
+            PY
             OTA_MANIFEST_URL="https://raw.githubusercontent.com/2dekur/zsmobile/main/ota/manifest.plist"
             security delete-keychain "$KEYCHAIN_PATH" || true
             rm -f "$P12_PATH" "$PROF_PATH"
