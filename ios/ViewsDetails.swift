@@ -282,20 +282,51 @@ struct CollectionCardView: View {
         let isArtist = item.kind == .artist
         Button(action: onTap) {
             VStack(alignment: isArtist ? .center : .leading, spacing: 7) {
-                CachedAsyncImage(
-                    urlString: sizedThumb(item.thumbnail, px: 300),
-                    cornerRadius: 11,
-                    isCircle: isArtist
-                )
-                .frame(width: 146, height: 146)
-                .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
+                if item.isEditorialZS {
+                    ZStack(alignment: .bottomLeading) {
+                        CachedAsyncImage(
+                            urlString: sizedThumb(item.thumbnail, px: 300),
+                            cornerRadius: 11,
+                            isCircle: false
+                        )
+                        .frame(width: 146, height: 146)
 
-                Text(item.title)
+                        LinearGradient(
+                            colors: [.clear, Color(hex: item.zsAccentHex).opacity(0.84)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                        VStack(alignment: .leading) {
+                            ZsoundLogoMark(size: 24)
+                            Spacer()
+                            Text(item.zsDisplayTitle)
+                                .font(.system(size: 16, weight: .heavy))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .padding(10)
+                    }
+                    .frame(width: 146, height: 146)
+                    .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
+                } else {
+                    CachedAsyncImage(
+                        urlString: sizedThumb(item.thumbnail, px: 300),
+                        cornerRadius: 11,
+                        isCircle: isArtist
+                    )
+                    .frame(width: 146, height: 146)
+                    .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
+                }
+
+                Text(item.zsDisplayTitle)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(p.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(isArtist ? .center : .leading)
-                Text(isArtist ? "Artiste" : (item.subtitle.isEmpty ? item.kind.labelFR : item.subtitle))
+                Text(isArtist ? "Artiste" : item.displaySubtitle)
                     .font(.system(size: 12.5))
                     .foregroundColor(p.textMuted)
                     .lineLimit(1)
@@ -386,13 +417,27 @@ struct CollectionDetailView: View {
                     subtitle: page.subtitle.isEmpty ? item.subtitle : page.subtitle,
                     thumbnail: page.thumbnail.isEmpty ? item.thumbnail : page.thumbnail
                 )
+                let cleanedSub = ZSEditorial.cleanSubtitle(page.subtitle)
                 LazyVStack(spacing: 0) {
                     VStack(spacing: 10) {
-                        CachedAsyncImage(urlString: sizedThumb(displayCol.thumbnail, px: 544), cornerRadius: 12)
+                        ZStack(alignment: .topLeading) {
+                            CachedAsyncImage(urlString: sizedThumb(displayCol.thumbnail, px: 544), cornerRadius: 12)
                                 .frame(width: 210, height: 210)
-                                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                            if displayCol.isEditorialZS {
+                                LinearGradient(
+                                    colors: [.clear, Color(hex: displayCol.zsAccentHex).opacity(0.55)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .frame(width: 210, height: 210)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                ZsoundLogoMark(size: 30)
+                                    .padding(12)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
 
-                            Text(displayCol.title)
+                            Text(displayCol.zsDisplayTitle)
                                 .font(.system(size: 24, weight: .heavy))
                                 .foregroundColor(p.textPrimary)
                                 .multilineTextAlignment(.center)
@@ -414,7 +459,7 @@ struct CollectionDetailView: View {
                                 }
                             }
 
-                            Text([page.subtitle, pluralFR(page.tracks.count, "titre"), formatTotalDuration(page.tracks)]
+                            Text([cleanedSub, pluralFR(page.tracks.count, "titre"), formatTotalDuration(page.tracks)]
                                 .filter { !$0.isEmpty }
                                 .joined(separator: " · "))
                                 .font(.system(size: 13))

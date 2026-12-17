@@ -37,7 +37,7 @@ struct ZSPalette {
                 textSecondary: Color(red: 0.843, green: 0.871, blue: 0.925),
                 textMuted: Color(red: 0.502, green: 0.537, blue: 0.627),   // #8089A0
                 edge: Color.white.opacity(0.08),
-                glassTint: Color(red: 0.055, green: 0.086, blue: 0.180).opacity(0.58),
+                glassTint: Color(red: 0.055, green: 0.090, blue: 0.200).opacity(0.46),
                 glowTopLeft: Color(red: 0.165, green: 0.357, blue: 0.941).opacity(0.22),
                 glowTopRight: Color(red: 0.478, green: 0.361, blue: 1.000).opacity(0.12)
             )
@@ -55,7 +55,7 @@ struct ZSPalette {
                 textSecondary: Color(red: 0.886, green: 0.902, blue: 0.941),
                 textMuted: Color(red: 0.541, green: 0.565, blue: 0.620),
                 edge: Color.white.opacity(0.10),
-                glassTint: Color.black.opacity(0.66),
+                glassTint: Color.black.opacity(0.54),
                 glowTopLeft: .clear,
                 glowTopRight: .clear
             )
@@ -63,25 +63,49 @@ struct ZSPalette {
     }
 }
 
+private struct ThemePrefsSnapshot: Codable {
+    var theme: String
+    var dynamicGlow: Bool
+    var hapticsEnabled: Bool
+}
+
 @MainActor
 final class ThemeManager: ObservableObject {
+    private static let themeSnapshotKey = "zs.theme.v1"
+
     @Published var theme: AppTheme {
-        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "zs.theme") }
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "zs.theme"); persistThemeSnapshot() }
     }
     @Published var dynamicGlow: Bool {
-        didSet { UserDefaults.standard.set(dynamicGlow, forKey: "zs.dynamicGlow") }
+        didSet { UserDefaults.standard.set(dynamicGlow, forKey: "zs.dynamicGlow"); persistThemeSnapshot() }
     }
     @Published var hapticsEnabled: Bool {
-        didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "zs.haptics") }
+        didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "zs.haptics"); persistThemeSnapshot() }
     }
+
+    private var isBootstrapping = true
 
     var palette: ZSPalette { ZSPalette.forTheme(theme) }
 
     init() {
-        let raw = UserDefaults.standard.string(forKey: "zs.theme") ?? AppTheme.zsound.rawValue
+        let snap: ThemePrefsSnapshot? = {
+            guard let data = UserDefaults.standard.data(forKey: Self.themeSnapshotKey) else { return nil }
+            return try? JSONDecoder().decode(ThemePrefsSnapshot.self, from: data)
+        }()
+        let raw = UserDefaults.standard.string(forKey: "zs.theme") ?? snap?.theme ?? AppTheme.zsound.rawValue
         self.theme = AppTheme(rawValue: raw) ?? .zsound
-        self.dynamicGlow = UserDefaults.standard.object(forKey: "zs.dynamicGlow") as? Bool ?? true
-        self.hapticsEnabled = UserDefaults.standard.object(forKey: "zs.haptics") as? Bool ?? true
+        self.dynamicGlow = UserDefaults.standard.object(forKey: "zs.dynamicGlow") as? Bool ?? snap?.dynamicGlow ?? true
+        self.hapticsEnabled = UserDefaults.standard.object(forKey: "zs.haptics") as? Bool ?? snap?.hapticsEnabled ?? true
+        self.isBootstrapping = false
+        persistThemeSnapshot()
+    }
+
+    private func persistThemeSnapshot() {
+        guard !isBootstrapping else { return }
+        let snap = ThemePrefsSnapshot(theme: theme.rawValue, dynamicGlow: dynamicGlow, hapticsEnabled: hapticsEnabled)
+        if let data = try? JSONEncoder().encode(snap) {
+            UserDefaults.standard.set(data, forKey: Self.themeSnapshotKey)
+        }
     }
 }
 
@@ -198,17 +222,29 @@ struct LiquidGlassSurface: View {
             .fill(.ultraThinMaterial)
             .overlay(shape.fill(p.glassTint))
             .overlay(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(p.isOLED ? 0.11 : 0.15),
+                        Color.white.opacity(0.02),
+                        .clear,
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .clipShape(shape)
+            )
+            .overlay(
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(p.isOLED ? 0.24 : 0.30),
-                            Color.white.opacity(0.06),
-                            p.accentLight.opacity(p.isOLED ? 0.08 : 0.16),
+                            Color.white.opacity(p.isOLED ? 0.30 : 0.36),
+                            Color.white.opacity(0.07),
+                            p.accentLight.opacity(p.isOLED ? 0.12 : 0.22),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.85
+                    lineWidth: 0.9
                 )
             )
             .shadow(

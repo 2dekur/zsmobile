@@ -30,23 +30,27 @@ struct FloatingLiquidTabBar: View {
             let lensX = dragCenterX.map { rubberClamp($0, min: minX, max: maxX) } ?? restingX
 
             ZStack {
-                // Resting glass capsule + live inflating iOS 26 Liquid Glass lens droplet
-                let lensW = isDragging ? slotWidth * 1.18 : slotWidth
-                let lensH: CGFloat = isDragging ? 62 : 48
+                // Single-pass refractive Liquid Glass droplet (no double .ultraThinMaterial blur for 120Hz zero-lag)
+                let lensW = isDragging ? slotWidth * 1.16 : slotWidth
+                let lensH: CGFloat = isDragging ? 60 : 48
 
                 Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
+                    .fill(
+                        LinearGradient(
+                            colors: isDragging
+                                ? [Color.white.opacity(0.28), p.accent.opacity(0.22), Color.white.opacity(0.08)]
+                                : [Color.white.opacity(p.isOLED ? 0.16 : 0.18), p.accent.opacity(p.isOLED ? 0.08 : 0.12), Color.white.opacity(0.04)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                     .overlay(
-                        Capsule(style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: isDragging
-                                        ? [Color.white.opacity(0.22), p.accent.opacity(0.16), Color.white.opacity(0.06)]
-                                        : [Color.white.opacity(p.isOLED ? 0.14 : 0.13), Color.white.opacity(0.05)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
+                        LinearGradient(
+                            colors: [Color.white.opacity(isDragging ? 0.34 : 0.18), .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                        .clipShape(Capsule(style: .continuous))
                     )
                     .overlay(
                         Capsule(style: .continuous)
@@ -54,30 +58,31 @@ struct FloatingLiquidTabBar: View {
                                 LinearGradient(
                                     colors: isDragging
                                         ? [
-                                            Color.white.opacity(0.75),
+                                            Color.white.opacity(0.82),
                                             p.accentLight.opacity(0.65),
                                             p.violet.opacity(0.45),
-                                            Color.white.opacity(0.45),
+                                            Color.white.opacity(0.42),
                                         ]
                                         : [
-                                            Color.white.opacity(0.22),
-                                            Color.white.opacity(0.05),
+                                            Color.white.opacity(0.36),
+                                            Color.white.opacity(0.08),
+                                            p.accentLight.opacity(0.20),
                                         ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
-                                lineWidth: isDragging ? 1.4 : 0.7
+                                lineWidth: isDragging ? 1.4 : 0.85
                             )
                     )
                     .shadow(
-                        color: isDragging ? p.accent.opacity(0.28) : Color.black.opacity(0.22),
+                        color: isDragging ? p.accent.opacity(0.30) : Color.black.opacity(0.18),
                         radius: isDragging ? 14 : 6,
                         y: isDragging ? 4 : 2
                     )
                     .frame(width: lensW, height: lensH)
-                    .position(x: lensX, y: barHeight / 2)
-                    .animation(isDragging ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: lensX)
-                    .animation(.spring(response: 0.24, dampingFraction: 0.74), value: isDragging)
+                    .offset(x: lensX - width / 2)
+                    .animation(isDragging ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: lensX)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
 
                 // Tab icons & labels with live proximity magnification under the glass lens
                 HStack(spacing: 0) {
@@ -86,7 +91,7 @@ struct FloatingLiquidTabBar: View {
                         let dist = abs(lensX - slotCenter)
                         let prox = max(0, 1 - dist / max(1, slotWidth))
                         let isSelected = activeTab == t
-                        let iconScale: CGFloat = isDragging ? (1.0 + 0.15 * prox) : 1.0
+                        let iconScale: CGFloat = isDragging ? (1.0 + 0.14 * prox) : 1.0
 
                         VStack(spacing: 2) {
                             Image(systemName: isSelected ? t.activeIcon : t.icon)
@@ -111,26 +116,22 @@ struct FloatingLiquidTabBar: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .onChanged { value in
-                        if !isDragging {
-                            isDragging = true
-                        }
-                        dragCenterX = value.location.x
-                        let idx = tabIndex(at: value.location.x, slotWidth: slotWidth, count: tabs.count)
-                        let candidate = tabs[idx]
-                        if hoveredTab != candidate {
-                            hoveredTab = candidate
-                            Haptics.selection()
+                        let moved = abs(value.translation.width) > 6 || abs(value.translation.height) > 6
+                        if moved {
+                            if !isDragging { isDragging = true }
+                            dragCenterX = value.location.x
+                            let idx = tabIndex(at: value.location.x, slotWidth: slotWidth, count: tabs.count)
+                            let candidate = tabs[idx]
+                            if hoveredTab != candidate {
+                                hoveredTab = candidate
+                                Haptics.selection()
+                            }
                         }
                     }
                     .onEnded { value in
                         let idx = tabIndex(at: value.location.x, slotWidth: slotWidth, count: tabs.count)
                         let target = tabs[idx]
-                        let wasTap = abs(value.translation.width) < 8 && abs(value.translation.height) < 8
-                        if wasTap {
-                            nav.selectTab(target)
-                        } else {
-                            nav.selectTab(target)
-                        }
+                        nav.selectTab(target)
                         isDragging = false
                         dragCenterX = nil
                         hoveredTab = nil

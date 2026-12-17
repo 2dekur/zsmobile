@@ -3,21 +3,54 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var theme: ThemeManager
-    @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var nav: NavigationCoordinator
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 4 persistent tab stacks so scroll position and sub-pages stay alive across tab switches.
-            ZStack {
-                tabStack(path: $nav.homePath, tab: .home) { HomeView() }
-                tabStack(path: $nav.searchPath, tab: .search) { SearchView() }
-                tabStack(path: $nav.libraryPath, tab: .library) { LibraryView() }
-                tabStack(path: $nav.settingsPath, tab: .settings) { SettingsView() }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TabStacksHost()
+            FloatingDockOverlay()
+        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .modifier(ModalHostsModifier())
+    }
+}
 
+private struct ModalHostsModifier: ViewModifier {
+    @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var nav: NavigationCoordinator
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(isPresented: $nav.fullPlayerPresented) {
+                FullPlayerView()
+                    .environmentObject(theme)
+                    .environmentObject(library)
+                    .environmentObject(player)
+                    .environmentObject(player.clock)
+                    .environmentObject(nav)
+            }
+            .sheet(item: Binding(
+                get: { nav.fullPlayerPresented ? nil : nav.activeSheet },
+                set: { if !nav.fullPlayerPresented { nav.activeSheet = $0 } }
+            )) { sheet in
+                SheetPresenter(sheet: sheet)
+                    .environmentObject(theme)
+                    .environmentObject(library)
+                    .environmentObject(player)
+                    .environmentObject(player.clock)
+                    .environmentObject(nav)
+            }
+    }
+}
+
+private struct FloatingDockOverlay: View {
+    @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var player: PlayerEngine
+
+    var body: some View {
+        Group {
             // Bottom gradient scrim so scrolling content dissolves gently behind the floating dock
             LinearGradient(
                 colors: [.clear, theme.palette.bg.opacity(0.75), theme.palette.bg],
@@ -44,29 +77,24 @@ struct RootView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 2)
-            .animation(.spring(response: 0.36, dampingFraction: 0.82), value: player.current != nil)
-            .animation(.spring(response: 0.30, dampingFraction: 0.82), value: player.toastMessage)
+            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
         }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-        .fullScreenCover(isPresented: $nav.fullPlayerPresented) {
-            FullPlayerView()
-                .environmentObject(theme)
-                .environmentObject(library)
-                .environmentObject(player)
-                .environmentObject(player.clock)
-                .environmentObject(nav)
+    }
+}
+
+private struct TabStacksHost: View {
+    @EnvironmentObject private var nav: NavigationCoordinator
+
+    var body: some View {
+        // 4 persistent tab stacks so scroll position and sub-pages stay alive across tab switches.
+        ZStack {
+            tabStack(path: $nav.homePath, tab: .home) { HomeView() }
+            tabStack(path: $nav.searchPath, tab: .search) { SearchView() }
+            tabStack(path: $nav.libraryPath, tab: .library) { LibraryView() }
+            tabStack(path: $nav.settingsPath, tab: .settings) { SettingsView() }
         }
-        .sheet(item: Binding(
-            get: { nav.fullPlayerPresented ? nil : nav.activeSheet },
-            set: { if !nav.fullPlayerPresented { nav.activeSheet = $0 } }
-        )) { sheet in
-            SheetPresenter(sheet: sheet)
-                .environmentObject(theme)
-                .environmentObject(library)
-                .environmentObject(player)
-                .environmentObject(player.clock)
-                .environmentObject(nav)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func tabStack<Content: View>(

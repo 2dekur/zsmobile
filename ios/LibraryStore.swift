@@ -1,13 +1,57 @@
 // Zsound iOS: persistent user library, play log, skip profile, home cache, smart playlists & ZS algorithm settings.
 import Foundation
+import UIKit
+
+struct UserPreferencesSnapshot: Codable, Hashable {
+    var wifiQuality: String?
+    var cellularQuality: String?
+    var normalizeVolume: Bool?
+    var autoplay: Bool?
+    var preloadNext: Bool?
+    var algoMode: String?
+    var smartShuffle: Bool?
+    var eqEnabled: Bool?
+    var eqPreset: String?
+    var eqBands: [Double]?
+    var bassBoostDb: Double?
+    var monoAudio: Bool?
+    var crossfadeSeconds: Double?
+    var playbackSpeed: Double?
+    var dataSaver: Bool?
+    var keepScreenAwakeLyrics: Bool?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wifiQuality = try c.decodeIfPresent(String.self, forKey: .wifiQuality)
+        cellularQuality = try c.decodeIfPresent(String.self, forKey: .cellularQuality)
+        normalizeVolume = try c.decodeIfPresent(Bool.self, forKey: .normalizeVolume)
+        autoplay = try c.decodeIfPresent(Bool.self, forKey: .autoplay)
+        preloadNext = try c.decodeIfPresent(Bool.self, forKey: .preloadNext)
+        algoMode = try c.decodeIfPresent(String.self, forKey: .algoMode)
+        smartShuffle = try c.decodeIfPresent(Bool.self, forKey: .smartShuffle)
+        eqEnabled = try c.decodeIfPresent(Bool.self, forKey: .eqEnabled)
+        eqPreset = try c.decodeIfPresent(String.self, forKey: .eqPreset)
+        eqBands = try c.decodeIfPresent([Double].self, forKey: .eqBands)
+        bassBoostDb = try c.decodeIfPresent(Double.self, forKey: .bassBoostDb)
+        monoAudio = try c.decodeIfPresent(Bool.self, forKey: .monoAudio)
+        crossfadeSeconds = try c.decodeIfPresent(Double.self, forKey: .crossfadeSeconds)
+        playbackSpeed = try c.decodeIfPresent(Double.self, forKey: .playbackSpeed)
+        dataSaver = try c.decodeIfPresent(Bool.self, forKey: .dataSaver)
+        keepScreenAwakeLyrics = try c.decodeIfPresent(Bool.self, forKey: .keepScreenAwakeLyrics)
+    }
+}
 
 private struct LibraryPayload: Codable {
+    var schemaVersion: Int = 3
     var likes: [Track] = []
     var recents: [Track] = []
     var recentCols: [CollectionItem] = []
     var playlists: [LocalPlaylist] = []
     var saved: [CollectionItem] = []
     var searches: [String] = []
+    var recentSearchItems: [RecentSearchItem] = []
     var playCounts: [String: Int] = [:]
     var artistPlayCounts: [String: Int] = [:]
     var totalListeningSeconds: Int = 0
@@ -19,17 +63,20 @@ private struct LibraryPayload: Codable {
     var dislikedTrackIds: [String] = []
     var discoverWeeklyWeek: Int? = nil
     var discoverWeeklyTracks: [Track] = []
+    var preferencesSnapshot: UserPreferencesSnapshot? = nil
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         likes = try c.decodeIfPresent([Track].self, forKey: .likes) ?? []
         recents = try c.decodeIfPresent([Track].self, forKey: .recents) ?? []
         recentCols = try c.decodeIfPresent([CollectionItem].self, forKey: .recentCols) ?? []
         playlists = try c.decodeIfPresent([LocalPlaylist].self, forKey: .playlists) ?? []
         saved = try c.decodeIfPresent([CollectionItem].self, forKey: .saved) ?? []
         searches = try c.decodeIfPresent([String].self, forKey: .searches) ?? []
+        recentSearchItems = try c.decodeIfPresent([RecentSearchItem].self, forKey: .recentSearchItems) ?? []
         playCounts = try c.decodeIfPresent([String: Int].self, forKey: .playCounts) ?? [:]
         artistPlayCounts = try c.decodeIfPresent([String: Int].self, forKey: .artistPlayCounts) ?? [:]
         totalListeningSeconds = try c.decodeIfPresent(Int.self, forKey: .totalListeningSeconds) ?? 0
@@ -41,6 +88,7 @@ private struct LibraryPayload: Codable {
         dislikedTrackIds = try c.decodeIfPresent([String].self, forKey: .dislikedTrackIds) ?? []
         discoverWeeklyWeek = try c.decodeIfPresent(Int.self, forKey: .discoverWeeklyWeek)
         discoverWeeklyTracks = try c.decodeIfPresent([Track].self, forKey: .discoverWeeklyTracks) ?? []
+        preferencesSnapshot = try c.decodeIfPresent(UserPreferencesSnapshot.self, forKey: .preferencesSnapshot)
     }
 }
 
@@ -52,6 +100,7 @@ final class LibraryStore: ObservableObject {
     @Published var playlists: [LocalPlaylist] = []
     @Published var saved: [CollectionItem] = []
     @Published var searches: [String] = []
+    @Published var recentSearchItems: [RecentSearchItem] = []
     @Published var playCounts: [String: Int] = [:]
     @Published var artistPlayCounts: [String: Int] = [:]
     var totalListeningSeconds: Int = 0
@@ -66,56 +115,59 @@ final class LibraryStore: ObservableObject {
 
     // Audio, playback & ZS algorithm preferences
     @Published var wifiQuality: AudioQuality {
-        didSet { UserDefaults.standard.set(wifiQuality.rawValue, forKey: "zs.wifiQuality") }
+        didSet { UserDefaults.standard.set(wifiQuality.rawValue, forKey: "zs.wifiQuality"); onPrefChanged() }
     }
     @Published var cellularQuality: AudioQuality {
-        didSet { UserDefaults.standard.set(cellularQuality.rawValue, forKey: "zs.cellularQuality") }
+        didSet { UserDefaults.standard.set(cellularQuality.rawValue, forKey: "zs.cellularQuality"); onPrefChanged() }
     }
     @Published var normalizeVolume: Bool {
-        didSet { UserDefaults.standard.set(normalizeVolume, forKey: "zs.normalizeVolume") }
+        didSet { UserDefaults.standard.set(normalizeVolume, forKey: "zs.normalizeVolume"); onPrefChanged() }
     }
     @Published var autoplay: Bool {
-        didSet { UserDefaults.standard.set(autoplay, forKey: "zs.autoplay") }
+        didSet { UserDefaults.standard.set(autoplay, forKey: "zs.autoplay"); onPrefChanged() }
     }
     @Published var preloadNext: Bool {
-        didSet { UserDefaults.standard.set(preloadNext, forKey: "zs.preloadNext") }
+        didSet { UserDefaults.standard.set(preloadNext, forKey: "zs.preloadNext"); onPrefChanged() }
     }
     @Published var algoMode: AlgoMode {
-        didSet { UserDefaults.standard.set(algoMode.rawValue, forKey: "zs.algoMode") }
+        didSet { UserDefaults.standard.set(algoMode.rawValue, forKey: "zs.algoMode"); onPrefChanged() }
     }
     @Published var smartShuffle: Bool {
-        didSet { UserDefaults.standard.set(smartShuffle, forKey: "zs.smartShuffle") }
+        didSet { UserDefaults.standard.set(smartShuffle, forKey: "zs.smartShuffle"); onPrefChanged() }
     }
     @Published var eqEnabled: Bool {
-        didSet { UserDefaults.standard.set(eqEnabled, forKey: "zs.eqEnabled") }
+        didSet { UserDefaults.standard.set(eqEnabled, forKey: "zs.eqEnabled"); onPrefChanged() }
     }
     @Published var eqPreset: EQPreset {
-        didSet { UserDefaults.standard.set(eqPreset.rawValue, forKey: "zs.eqPreset") }
+        didSet { UserDefaults.standard.set(eqPreset.rawValue, forKey: "zs.eqPreset"); onPrefChanged() }
     }
     @Published var eqBands: [Double] {
-        didSet { UserDefaults.standard.set(eqBands, forKey: "zs.eqBands") }
+        didSet { UserDefaults.standard.set(eqBands, forKey: "zs.eqBands"); onPrefChanged() }
     }
     @Published var bassBoostDb: Double {
-        didSet { UserDefaults.standard.set(bassBoostDb, forKey: "zs.bassBoost") }
+        didSet { UserDefaults.standard.set(bassBoostDb, forKey: "zs.bassBoost"); onPrefChanged() }
     }
     @Published var monoAudio: Bool {
-        didSet { UserDefaults.standard.set(monoAudio, forKey: "zs.monoAudio") }
+        didSet { UserDefaults.standard.set(monoAudio, forKey: "zs.monoAudio"); onPrefChanged() }
     }
     @Published var crossfadeSeconds: Double {
-        didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: "zs.crossfade") }
+        didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: "zs.crossfade"); onPrefChanged() }
     }
     @Published var playbackSpeed: Double {
-        didSet { UserDefaults.standard.set(playbackSpeed, forKey: "zs.speed") }
+        didSet { UserDefaults.standard.set(playbackSpeed, forKey: "zs.speed"); onPrefChanged() }
     }
     @Published var dataSaver: Bool {
-        didSet { UserDefaults.standard.set(dataSaver, forKey: "zs.dataSaver") }
+        didSet { UserDefaults.standard.set(dataSaver, forKey: "zs.dataSaver"); onPrefChanged() }
     }
     @Published var keepScreenAwakeLyrics: Bool {
-        didSet { UserDefaults.standard.set(keepScreenAwakeLyrics, forKey: "zs.awakeLyrics") }
+        didSet { UserDefaults.standard.set(keepScreenAwakeLyrics, forKey: "zs.awakeLyrics"); onPrefChanged() }
     }
 
     private let fileURL: URL
+    private let backupURL: URL
     private var saveWorkItem: DispatchWorkItem?
+    private var isBootstrapping = true
+    private var loadBlockedOverwrite = false
     private var dataVersion: Int = 0
     private var dayClusterCache: (day: Int, sig: Int, clusters: [MixCluster])?
     private var cachedDefaultProfile: (ver: Int, profile: ListenerProfile)?
@@ -124,52 +176,129 @@ final class LibraryStore: ObservableObject {
     private var cachedMoment: (ver: Int, moment: DayMoment, tracks: [Track])?
     private var cachedForgotten: (ver: Int, tracks: [Track])?
 
+    private static let prefsSnapshotKey = "zs.prefs.v1"
+
     init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = appSupport.appendingPathComponent("Zsound", isDirectory: true)
+        var dir = appSupport.appendingPathComponent("Zsound", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.fileURL = dir.appendingPathComponent("library.json")
+        var rv = URLResourceValues()
+        rv.isExcludedFromBackup = false
+        try? dir.setResourceValues(rv)
 
-        let wifiRaw = UserDefaults.standard.string(forKey: "zs.wifiQuality") ?? AudioQuality.zs.rawValue
+        let primaryURL = dir.appendingPathComponent("library.json")
+        let fallbackURL = dir.appendingPathComponent("library.backup.json")
+        self.fileURL = primaryURL
+        self.backupURL = fallbackURL
+
+        let loadedResult = Self.readDiskPayload(primary: primaryURL, backup: fallbackURL)
+        self.loadBlockedOverwrite = loadedResult.blockedOverwrite
+
+        let udSnapshot: UserPreferencesSnapshot? = {
+            guard let data = UserDefaults.standard.data(forKey: Self.prefsSnapshotKey) else { return nil }
+            return try? JSONDecoder().decode(UserPreferencesSnapshot.self, from: data)
+        }()
+        let fileSnap = loadedResult.payload?.preferencesSnapshot
+        let snap = udSnapshot ?? fileSnap
+
+        let wifiRaw = UserDefaults.standard.string(forKey: "zs.wifiQuality")
+            ?? snap?.wifiQuality
+            ?? fileSnap?.wifiQuality
+            ?? AudioQuality.zs.rawValue
         self.wifiQuality = AudioQuality(rawValue: wifiRaw) ?? .zs
-        let cellRaw = UserDefaults.standard.string(forKey: "zs.cellularQuality") ?? AudioQuality.auto.rawValue
+
+        let cellRaw = UserDefaults.standard.string(forKey: "zs.cellularQuality")
+            ?? snap?.cellularQuality
+            ?? fileSnap?.cellularQuality
+            ?? AudioQuality.auto.rawValue
         self.cellularQuality = AudioQuality(rawValue: cellRaw) ?? .auto
-        self.normalizeVolume = UserDefaults.standard.object(forKey: "zs.normalizeVolume") as? Bool ?? true
-        self.autoplay = UserDefaults.standard.object(forKey: "zs.autoplay") as? Bool ?? true
-        self.preloadNext = UserDefaults.standard.object(forKey: "zs.preloadNext") as? Bool ?? true
-        let algoRaw = UserDefaults.standard.string(forKey: "zs.algoMode") ?? AlgoMode.balanced.rawValue
+
+        self.normalizeVolume = UserDefaults.standard.object(forKey: "zs.normalizeVolume") as? Bool
+            ?? snap?.normalizeVolume ?? fileSnap?.normalizeVolume ?? true
+        self.autoplay = UserDefaults.standard.object(forKey: "zs.autoplay") as? Bool
+            ?? snap?.autoplay ?? fileSnap?.autoplay ?? true
+        self.preloadNext = UserDefaults.standard.object(forKey: "zs.preloadNext") as? Bool
+            ?? snap?.preloadNext ?? fileSnap?.preloadNext ?? true
+
+        let algoRaw = UserDefaults.standard.string(forKey: "zs.algoMode")
+            ?? snap?.algoMode ?? fileSnap?.algoMode ?? AlgoMode.balanced.rawValue
         self.algoMode = AlgoMode(rawValue: algoRaw) ?? .balanced
-        self.smartShuffle = UserDefaults.standard.object(forKey: "zs.smartShuffle") as? Bool ?? false
-        self.eqEnabled = UserDefaults.standard.object(forKey: "zs.eqEnabled") as? Bool ?? false
-        let eqRaw = UserDefaults.standard.string(forKey: "zs.eqPreset") ?? EQPreset.flat.rawValue
+
+        self.smartShuffle = UserDefaults.standard.object(forKey: "zs.smartShuffle") as? Bool
+            ?? snap?.smartShuffle ?? fileSnap?.smartShuffle ?? false
+        self.eqEnabled = UserDefaults.standard.object(forKey: "zs.eqEnabled") as? Bool
+            ?? snap?.eqEnabled ?? fileSnap?.eqEnabled ?? false
+
+        let eqRaw = UserDefaults.standard.string(forKey: "zs.eqPreset")
+            ?? snap?.eqPreset ?? fileSnap?.eqPreset ?? EQPreset.flat.rawValue
         let initialPreset = EQPreset(rawValue: eqRaw) ?? .flat
         self.eqPreset = initialPreset
-        let storedBands = UserDefaults.standard.array(forKey: "zs.eqBands") as? [Double]
-        self.eqBands = (storedBands?.count == 6) ? storedBands! : initialPreset.bands
-        self.bassBoostDb = UserDefaults.standard.object(forKey: "zs.bassBoost") as? Double ?? 0.0
-        self.monoAudio = UserDefaults.standard.object(forKey: "zs.monoAudio") as? Bool ?? false
-        self.crossfadeSeconds = UserDefaults.standard.object(forKey: "zs.crossfade") as? Double ?? 0.0
-        let spd = UserDefaults.standard.object(forKey: "zs.speed") as? Double ?? 1.0
-        self.playbackSpeed = (0.5...2.0).contains(spd) ? spd : 1.0
-        self.dataSaver = UserDefaults.standard.object(forKey: "zs.dataSaver") as? Bool ?? false
-        self.keepScreenAwakeLyrics = UserDefaults.standard.object(forKey: "zs.awakeLyrics") as? Bool ?? true
 
-        loadFromDisk()
+        let storedBands = (UserDefaults.standard.array(forKey: "zs.eqBands") as? [Double])
+            ?? snap?.eqBands ?? fileSnap?.eqBands
+        self.eqBands = (storedBands?.count == 6) ? storedBands! : initialPreset.bands
+
+        self.bassBoostDb = UserDefaults.standard.object(forKey: "zs.bassBoost") as? Double
+            ?? snap?.bassBoostDb ?? fileSnap?.bassBoostDb ?? 0.0
+        self.monoAudio = UserDefaults.standard.object(forKey: "zs.monoAudio") as? Bool
+            ?? snap?.monoAudio ?? fileSnap?.monoAudio ?? false
+        self.crossfadeSeconds = UserDefaults.standard.object(forKey: "zs.crossfade") as? Double
+            ?? snap?.crossfadeSeconds ?? fileSnap?.crossfadeSeconds ?? 0.0
+
+        let spd = UserDefaults.standard.object(forKey: "zs.speed") as? Double
+            ?? snap?.playbackSpeed ?? fileSnap?.playbackSpeed ?? 1.0
+        self.playbackSpeed = (0.5...2.0).contains(spd) ? spd : 1.0
+        self.dataSaver = UserDefaults.standard.object(forKey: "zs.dataSaver") as? Bool
+            ?? snap?.dataSaver ?? fileSnap?.dataSaver ?? false
+        self.keepScreenAwakeLyrics = UserDefaults.standard.object(forKey: "zs.awakeLyrics") as? Bool
+            ?? snap?.keepScreenAwakeLyrics ?? fileSnap?.keepScreenAwakeLyrics ?? true
+
+        if let payload = loadedResult.payload {
+            applyPayload(payload)
+        }
+
+        self.isBootstrapping = false
+        persistPreferencesSnapshot()
+
+        for note in [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.willTerminateNotification,
+        ] {
+            NotificationCenter.default.addObserver(forName: note, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.flushToDisk() }
+            }
+        }
     }
 
     // MARK: - Persistence
 
-    private func loadFromDisk() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let payload = try? JSONDecoder().decode(LibraryPayload.self, from: data)
-        else { return }
+    private static func readDiskPayload(primary: URL, backup: URL) -> (payload: LibraryPayload?, blockedOverwrite: Bool) {
+        let primaryData = try? Data(contentsOf: primary)
+        if let primaryData, let p = try? JSONDecoder().decode(LibraryPayload.self, from: primaryData) {
+            return (p, false)
+        }
+        let backupData = try? Data(contentsOf: backup)
+        if let backupData, let b = try? JSONDecoder().decode(LibraryPayload.self, from: backupData) {
+            return (b, false)
+        }
+        let hasCorruptNonEmpty = (primaryData?.count ?? 0) > 16 || (backupData?.count ?? 0) > 16
+        return (nil, hasCorruptNonEmpty)
+    }
+
+    private func applyPayload(_ payload: LibraryPayload) {
         likes = payload.likes
         recents = payload.recents
         recentCols = payload.recentCols
         playlists = payload.playlists
         saved = payload.saved
         searches = payload.searches
+        if payload.recentSearchItems.isEmpty && !payload.searches.isEmpty {
+            recentSearchItems = payload.searches.map { RecentSearchItem(query: $0) }
+        } else {
+            recentSearchItems = payload.recentSearchItems
+        }
         playCounts = payload.playCounts
         artistPlayCounts = payload.artistPlayCounts
         totalListeningSeconds = payload.totalListeningSeconds
@@ -184,15 +313,50 @@ final class LibraryStore: ObservableObject {
         dataVersion += 1
     }
 
-    private func scheduleSave() {
-        saveWorkItem?.cancel()
+    private func currentPreferencesSnapshot() -> UserPreferencesSnapshot {
+        var s = UserPreferencesSnapshot()
+        s.wifiQuality = wifiQuality.rawValue
+        s.cellularQuality = cellularQuality.rawValue
+        s.normalizeVolume = normalizeVolume
+        s.autoplay = autoplay
+        s.preloadNext = preloadNext
+        s.algoMode = algoMode.rawValue
+        s.smartShuffle = smartShuffle
+        s.eqEnabled = eqEnabled
+        s.eqPreset = eqPreset.rawValue
+        s.eqBands = eqBands
+        s.bassBoostDb = bassBoostDb
+        s.monoAudio = monoAudio
+        s.crossfadeSeconds = crossfadeSeconds
+        s.playbackSpeed = playbackSpeed
+        s.dataSaver = dataSaver
+        s.keepScreenAwakeLyrics = keepScreenAwakeLyrics
+        return s
+    }
+
+    private func onPrefChanged() {
+        guard !isBootstrapping else { return }
+        persistPreferencesSnapshot()
+        scheduleSave()
+    }
+
+    private func persistPreferencesSnapshot() {
+        let snap = currentPreferencesSnapshot()
+        if let data = try? JSONEncoder().encode(snap) {
+            UserDefaults.standard.set(data, forKey: Self.prefsSnapshotKey)
+        }
+    }
+
+    private func buildPayload() -> LibraryPayload {
         var payload = LibraryPayload()
+        payload.schemaVersion = 3
         payload.likes = likes
         payload.recents = recents
         payload.recentCols = recentCols
         payload.playlists = playlists
         payload.saved = saved
         payload.searches = searches
+        payload.recentSearchItems = recentSearchItems
         payload.playCounts = playCounts
         payload.artistPlayCounts = artistPlayCounts
         payload.totalListeningSeconds = totalListeningSeconds
@@ -204,14 +368,35 @@ final class LibraryStore: ObservableObject {
         payload.dislikedTrackIds = dislikedTrackIds
         payload.discoverWeeklyWeek = discoverWeeklyWeek
         payload.discoverWeeklyTracks = discoverWeeklyTracks
+        payload.preferencesSnapshot = currentPreferencesSnapshot()
+        return payload
+    }
 
+    private func scheduleSave() {
+        guard !loadBlockedOverwrite else { return }
+        saveWorkItem?.cancel()
+        let payload = buildPayload()
         let url = fileURL
+        let bak = backupURL
         let work = DispatchWorkItem {
             guard let data = try? JSONEncoder().encode(payload) else { return }
             try? data.write(to: url, options: .atomic)
+            try? data.write(to: bak, options: .atomic)
         }
         saveWorkItem = work
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    func flushToDisk() {
+        persistPreferencesSnapshot()
+        guard !loadBlockedOverwrite else { return }
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
+        let payload = buildPayload()
+        if let data = try? JSONEncoder().encode(payload) {
+            try? data.write(to: fileURL, options: .atomic)
+            try? data.write(to: backupURL, options: .atomic)
+        }
     }
 
     // MARK: - Equalizer & Backup Helpers
@@ -525,11 +710,43 @@ final class LibraryStore: ObservableObject {
         searches.removeAll { $0.caseInsensitiveCompare(q) == .orderedSame }
         searches.insert(q, at: 0)
         if searches.count > 10 { searches = Array(searches.prefix(10)) }
+        let entry = RecentSearchItem(query: q)
+        recentSearchItems.removeAll { $0.id == entry.id }
+        recentSearchItems.insert(entry, at: 0)
+        if recentSearchItems.count > 20 { recentSearchItems = Array(recentSearchItems.prefix(20)) }
+        loadBlockedOverwrite = false
+        scheduleSave()
+    }
+
+    func recordSearchTrack(_ track: Track) {
+        let entry = RecentSearchItem(track: track)
+        recentSearchItems.removeAll { $0.id == entry.id }
+        recentSearchItems.insert(entry, at: 0)
+        if recentSearchItems.count > 20 { recentSearchItems = Array(recentSearchItems.prefix(20)) }
+        loadBlockedOverwrite = false
+        scheduleSave()
+    }
+
+    func recordSearchCollection(_ col: CollectionItem) {
+        let entry = RecentSearchItem(collection: col)
+        recentSearchItems.removeAll { $0.id == entry.id }
+        recentSearchItems.insert(entry, at: 0)
+        if recentSearchItems.count > 20 { recentSearchItems = Array(recentSearchItems.prefix(20)) }
+        loadBlockedOverwrite = false
+        scheduleSave()
+    }
+
+    func removeRecentSearchItem(id: String) {
+        if let hit = recentSearchItems.first(where: { $0.id == id }), let q = hit.query {
+            searches.removeAll { $0.caseInsensitiveCompare(q) == .orderedSame }
+        }
+        recentSearchItems.removeAll { $0.id == id }
         scheduleSave()
     }
 
     func clearSearches() {
         searches = []
+        recentSearchItems = []
         scheduleSave()
     }
 

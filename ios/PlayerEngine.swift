@@ -10,6 +10,21 @@ private struct SavedSession: Codable {
     let index: Int
     let time: Double
     let source: PlaySource?
+
+    init(queue: [Track], index: Int, time: Double, source: PlaySource?) {
+        self.queue = queue
+        self.index = index
+        self.time = time
+        self.source = source
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        queue = try c.decodeIfPresent([Track].self, forKey: .queue) ?? []
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        time = try c.decodeIfPresent(Double.self, forKey: .time) ?? 0
+        source = try c.decodeIfPresent(PlaySource.self, forKey: .source)
+    }
 }
 
 @MainActor
@@ -76,6 +91,7 @@ final class PlayerEngine: ObservableObject {
     private var sleepTimer: Timer?
     private var crossfadeTimer: Timer?
     private var crossfadeStart: Date?
+    private var crossfadeDuration: Double = 0
     private var isCrossfading = false
     private var activeLoudnessDb: Double?
     private var standbyTrack: Track?
@@ -219,6 +235,15 @@ final class PlayerEngine: ObservableObject {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = activePlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in self?.tickTime(time.seconds) }
+        }
+
+        for note in [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+        ] {
+            NotificationCenter.default.addObserver(forName: note, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.saveSession() }
+            }
         }
     }
 
@@ -376,11 +401,8 @@ final class PlayerEngine: ObservableObject {
             let ua = format.userAgent.isEmpty ? YouTube.producerUserAgent : format.userAgent
             let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 4.0
+            item.preferredForwardBufferDuration = 6.0
             item.audioTimePitchAlgorithm = .timeDomain
-            if track.seconds > 0 {
-                item.forwardPlaybackEndTime = CMTime(seconds: Double(track.seconds) + 1.0, preferredTimescale: 1000)
-            }
             if !format.isHLS {
                 Task { [weak self] in
                     await self?.dsp.attach(to: item, asset: asset)
@@ -494,6 +516,10 @@ final class PlayerEngine: ObservableObject {
 
     func next(manual: Bool = true) {
         if manual { Haptics.light() }
+        if isCrossfading {
+            finishCrossfade()
+            return
+        }
         if manual, let cur = current, (isPlaying || listenedSeconds > 0), currentTime < max(20.0, duration * 0.25) {
             library.recordSkip(track: cur)
             let artist = ZSAlgorithm.primaryArtist(cur)
@@ -702,6 +728,10 @@ final class PlayerEngine: ObservableObject {
     // MARK: - Internal Playback Mechanics
 
     private func handleTrackEnded() {
+        if isCrossfading {
+            finishCrossfade()
+            return
+        }
         if sleepAtEndOfTrack {
             sleepAtEndOfTrack = false
             setPlaying(false)
@@ -774,12 +804,17 @@ final class PlayerEngine: ObservableObject {
         queue = Array(queue.prefix(index + 1)) + reranked
     }
 
+    private func nextCrossfadeIndex() -> Int? {
+        if queue.indices.contains(index + 1) { return index + 1 }
+        if repeatMode == .all, !queue.isEmpty, index != 0 { return 0 }
+        return nil
+    }
+
     private func tickTime(_ seconds: Double) {
         guard seconds.isFinite && seconds >= 0 else { return }
         currentTime = seconds
         if let itemDur = activePlayer.currentItem?.duration.seconds, itemDur.isFinite, itemDur > 0 {
-            let cap = Double(current?.seconds ?? 0)
-            duration = cap > 0 ? min(itemDur, cap) : itemDur
+            duration = itemDur
         }
         if isPlaying {
             let whole = Int(seconds)
@@ -790,16 +825,17 @@ final class PlayerEngine: ObservableObject {
             }
         }
         let crossfade = library.crossfadeSeconds
-        if crossfade > 0, isPlaying, repeatMode != .one, !sleepAtEndOfTrack, duration > crossfade + 6 {
-            let remaining = duration - seconds
-            let nextIdx = index + 1
-            if queue.indices.contains(nextIdx) {
-                if !isCrossfading && remaining <= crossfade + 3.5 && standbyIndex != nextIdx {
+        if crossfade > 0, isPlaying, repeatMode != .one, !sleepAtEndOfTrack, duration > crossfade + 3.0 {
+            let remaining = max(0, duration - seconds)
+            if let nextIdx = nextCrossfadeIndex() {
+                if !isCrossfading && remaining <= crossfade + 15.0 && standbyIndex != nextIdx {
                     prepareStandbyDeck(for: nextIdx)
                 }
-                if !isCrossfading && remaining <= crossfade && standbyIndex == nextIdx && standbyPlayer.currentItem?.status == .readyToPlay {
-                    beginCrossfade()
+                if !isCrossfading && remaining <= crossfade && remaining > 0.25 && standbyIndex == nextIdx && standbyPlayer.currentItem?.status == .readyToPlay {
+                    beginCrossfade(remaining: remaining)
                 }
+            } else if library.autoplay, repeatMode == .off, !isBuildingMix, remaining <= crossfade + 15.0 {
+                topUpRadioIfNeeded()
             }
         }
         if library.preloadNext, !(isCellular && library.dataSaver), duration > 15, seconds > duration * 0.75 {
@@ -815,6 +851,7 @@ final class PlayerEngine: ObservableObject {
         crossfadeTimer?.invalidate()
         crossfadeTimer = nil
         crossfadeStart = nil
+        crossfadeDuration = 0
         standbyLoadTask?.cancel()
         standbyLoadTask = nil
         standbyStatusWatch = nil
@@ -831,6 +868,7 @@ final class PlayerEngine: ObservableObject {
     private func prepareStandbyDeck(for nextIdx: Int) {
         guard queue.indices.contains(nextIdx) else { return }
         standbyLoadTask?.cancel()
+        standbyStatusWatch = nil
         standbyIndex = nextIdx
         let nextTrack = queue[nextIdx]
         standbyTrack = nextTrack
@@ -853,11 +891,8 @@ final class PlayerEngine: ObservableObject {
                 let ua = format.userAgent.isEmpty ? YouTube.producerUserAgent : format.userAgent
                 let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
                 let item = AVPlayerItem(asset: asset)
-                item.preferredForwardBufferDuration = 4.0
+                item.preferredForwardBufferDuration = 8.0
                 item.audioTimePitchAlgorithm = .timeDomain
-                if nextTrack.seconds > 0 {
-                    item.forwardPlaybackEndTime = CMTime(seconds: Double(nextTrack.seconds) + 1.0, preferredTimescale: 1000)
-                }
                 if !format.isHLS {
                     Task { [weak self] in
                         await self?.dsp.attach(to: item, asset: asset)
@@ -874,39 +909,61 @@ final class PlayerEngine: ObservableObject {
                     loudnessDb: resolved.loudnessDb,
                     networkLabel: self.networkLabel
                 )
+                self.standbyStatusWatch = item.publisher(for: \.status)
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] status in
+                        guard let self, self.standbyIndex == nextIdx, self.standbyTrack?.id == nextTrack.id else { return }
+                        if status == .readyToPlay {
+                            self.standbyPlayer.preroll(atRate: Float(self.library.playbackSpeed)) { _ in }
+                            let rem = self.duration - self.currentTime
+                            let cf = self.library.crossfadeSeconds
+                            if cf > 0, self.isPlaying, self.repeatMode != .one, !self.sleepAtEndOfTrack,
+                               !self.isCrossfading, rem <= cf, rem > 0.25 {
+                                self.beginCrossfade(remaining: rem)
+                            }
+                        } else if status == .failed {
+                            self.streamCache.removeValue(forKey: nextTrack.id)
+                            self.standbyIndex = nil
+                            self.standbyTrack = nil
+                            self.standbyStatusWatch = nil
+                        }
+                    }
                 self.standbyPlayer.volume = 0
                 self.standbyPlayer.replaceCurrentItem(with: item)
             } catch {
                 if self.standbyIndex == nextIdx {
                     self.standbyIndex = nil
                     self.standbyTrack = nil
+                    self.standbyStatusWatch = nil
                 }
             }
         }
     }
 
-    private func beginCrossfade() {
+    private func beginCrossfade(remaining: Double) {
         guard !isCrossfading, let nextIdx = standbyIndex, standbyTrack != nil else { return }
         guard queue.indices.contains(nextIdx) else {
             cancelCrossfade()
             return
         }
         isCrossfading = true
+        crossfadeDuration = min(library.crossfadeSeconds, max(0.5, remaining))
         crossfadeStart = Date()
         standbyPlayer.volume = 0
-        standbyPlayer.play()
-        standbyPlayer.rate = Float(library.playbackSpeed)
+        standbyPlayer.playImmediately(atRate: Float(library.playbackSpeed))
 
         crossfadeTimer?.invalidate()
-        crossfadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.stepCrossfade() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        crossfadeTimer = timer
     }
 
     private func stepCrossfade() {
         guard isCrossfading, let start = crossfadeStart else { return }
-        let dur = max(0.5, library.crossfadeSeconds)
-        let t = Date().timeIntervalSince(start) / dur
+        let dur = max(0.5, crossfadeDuration > 0 ? crossfadeDuration : library.crossfadeSeconds)
+        let t = min(1.0, Date().timeIntervalSince(start) / dur)
         let (outG, inG) = ZSEqualizerDSP.equalPowerCrossfade(progress: t)
         activePlayer.volume = outG * targetGain(for: activeLoudnessDb)
         standbyPlayer.volume = inG * targetGain(for: standbyLoudnessDb)
@@ -919,6 +976,7 @@ final class PlayerEngine: ObservableObject {
         crossfadeTimer?.invalidate()
         crossfadeTimer = nil
         crossfadeStart = nil
+        crossfadeDuration = 0
         isCrossfading = false
 
         guard let nextIdx = standbyIndex, let nextTrack = standbyTrack, queue.indices.contains(nextIdx) else {
@@ -939,6 +997,15 @@ final class PlayerEngine: ObservableObject {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = activePlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in self?.tickTime(time.seconds) }
+        }
+
+        for note in [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+        ] {
+            NotificationCenter.default.addObserver(forName: note, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.saveSession() }
+            }
         }
 
         activeLoudnessDb = standbyLoudnessDb

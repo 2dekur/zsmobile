@@ -339,7 +339,7 @@ struct HomeView: View {
                 Text({
                     switch entry {
                     case .liked: return "Titres likés"
-                    case .collection(let col): return col.title
+                    case .collection(let col): return col.zsDisplayTitle
                     case .track(let t): return t.title
                     }
                 }())
@@ -532,12 +532,22 @@ private enum SearchFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum SearchPhase: Equatable {
+    case idle
+    case focusedEmpty
+    case suggestions
+    case loading
+    case error
+    case results
+}
+
 struct SearchView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
+    @Namespace private var searchAnimNS
     @State private var query = ""
     @State private var suggestions: [String] = []
     @State private var results: SearchResults?
@@ -547,12 +557,25 @@ struct SearchView: View {
     @State private var searchError: String?
     @State private var suggestTask: Task<Void, Never>?
     @State private var searchTask: Task<Void, Never>?
+    @State private var searchEntered = false
     @FocusState private var isFocused: Bool
+
+    private var searchPhase: SearchPhase {
+        if isSearching { return .loading }
+        if searchError != nil { return .error }
+        if results != nil { return .results }
+        if !suggestions.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty { return .suggestions }
+        if isFocused && query.trimmingCharacters(in: .whitespaces).isEmpty { return .focusedEmpty }
+        return .idle
+    }
 
     var body: some View {
         let p = theme.palette
+        let showHeader = !isFocused && results == nil && query.isEmpty
+        let barShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
         VStack(spacing: 0) {
-            if !isFocused && results == nil && query.isEmpty {
+            if showHeader {
                 HStack {
                     Text("Recherche")
                         .font(.system(size: 31, weight: .heavy))
@@ -562,6 +585,7 @@ struct SearchView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             // Liquid Glass Search Field
@@ -570,6 +594,7 @@ struct SearchView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(isFocused ? p.accentLight : p.textSecondary)
+                        .scaleEffect(isFocused ? 1.07 : 1.0)
 
                     TextField("Que souhaitez-vous écouter ?", text: $query)
                         .focused($isFocused)
@@ -588,89 +613,136 @@ struct SearchView: View {
 
                     if !query.isEmpty {
                         Button {
-                            query = ""
-                            suggestions = []
-                            results = nil
-                            searchError = nil
-                            isFocused = true
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                                query = ""
+                                suggestions = []
+                                results = nil
+                                searchError = nil
+                                isFocused = true
+                            }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 17))
                                 .foregroundColor(p.textMuted)
                         }
+                        .transition(.scale.combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 46)
+                .frame(height: 48)
                 .background(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    barShape
                         .fill(.ultraThinMaterial)
+                        .overlay(barShape.fill(p.accent.opacity(isFocused ? 0.14 : 0.06)))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(p.accentLight.opacity(isFocused ? 0.14 : 0.08))
+                            LinearGradient(
+                                colors: [Color.white.opacity(isFocused ? 0.18 : 0.11), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .clipShape(barShape)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .strokeBorder(
-                                    isFocused ? p.accentLight.opacity(0.65) : p.edge,
-                                    lineWidth: isFocused ? 1.3 : 0.9
-                                )
+                            barShape.strokeBorder(
+                                LinearGradient(
+                                    colors: isFocused
+                                        ? [p.accentLight.opacity(0.85), p.violet.opacity(0.65)]
+                                        : [Color.white.opacity(0.28), p.edge],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: isFocused ? 1.35 : 0.9
+                            )
                         )
+                )
+                .shadow(
+                    color: isFocused ? p.accent.opacity(0.26) : Color.black.opacity(0.18),
+                    radius: isFocused ? 14 : 6,
+                    y: 4
                 )
 
                 if isFocused || !query.isEmpty || results != nil {
                     Button("Annuler") {
-                        query = ""
-                        suggestions = []
-                        results = nil
-                        searchError = nil
-                        isFocused = false
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                            query = ""
+                            suggestions = []
+                            results = nil
+                            searchError = nil
+                            isFocused = false
+                        }
                     }
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(p.textPrimary)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
+            .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
 
             ScrollView {
-                if isSearching {
-                    VStack(spacing: 10) {
-                        ForEach(0..<8, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(p.cardFill)
-                                .frame(height: 54)
-                                .padding(.horizontal, 16)
+                Group {
+                    switch searchPhase {
+                    case .loading:
+                        VStack(spacing: 10) {
+                            ForEach(0..<8, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(p.cardFill)
+                                    .frame(height: 54)
+                                    .padding(.horizontal, 16)
+                            }
                         }
+                        .padding(.top, 12)
+                    case .error:
+                        VStack(spacing: 12) {
+                            Text(searchError ?? "Erreur")
+                                .foregroundColor(p.textMuted)
+                            Button("Réessayer") { Task { await executeSearch(query) } }
+                                .padding(.horizontal, 18).padding(.vertical, 9)
+                                .background(p.accent).foregroundColor(.white).clipShape(Capsule())
+                        }
+                        .padding(.top, 48)
+                        .frame(maxWidth: .infinity)
+                    case .results:
+                        if let results {
+                            resultsView(results, p: p)
+                        }
+                    case .suggestions:
+                        suggestionsView(p: p)
+                    case .focusedEmpty:
+                        focusedRecentsView(p: p)
+                    case .idle:
+                        idleGenresView(p: p)
                     }
-                    .padding(.top, 12)
-                } else if let searchError {
-                    VStack(spacing: 12) {
-                        Text(searchError).foregroundColor(p.textMuted)
-                        Button("Réessayer") { Task { await executeSearch(query) } }
-                            .padding(.horizontal, 18).padding(.vertical, 9)
-                            .background(p.accent).foregroundColor(.white).clipShape(Capsule())
-                    }
-                    .padding(.top, 48)
-                    .frame(maxWidth: .infinity)
-                } else if let results {
-                    resultsView(results, p: p)
-                } else if !suggestions.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    suggestionsView(p: p)
-                } else {
-                    idleGenresView(p: p)
                 }
+                .id(searchPhase)
+                .transition(.opacity.combined(with: .offset(y: 8)))
+                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: searchPhase)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(searchEntered ? 1 : 0.96)
+            .offset(y: searchEntered ? 0 : 8)
+            .animation(.spring(response: 0.36, dampingFraction: 0.86), value: searchEntered)
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: showHeader)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ZSBackgroundView())
         .toolbar(.hidden, for: .navigationBar)
         .task {
+            searchEntered = true
             if moodGroups.isEmpty {
                 moodGroups = (try? await YouTube.moods()) ?? []
+            }
+        }
+        .onChange(of: nav.tab) { newTab in
+            if newTab == .search {
+                searchEntered = false
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    searchEntered = true
+                }
             }
         }
     }
@@ -754,44 +826,235 @@ struct SearchView: View {
     }
 
     @ViewBuilder
-    private func idleGenresView(p: ZSPalette) -> some View {
-        LazyVStack(alignment: .leading, spacing: 22) {
-            if !library.searches.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Recherches récentes")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundColor(p.textPrimary)
-                        Spacer()
-                        Button("Effacer") {
+    private func focusedRecentsView(p: ZSPalette) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !library.recentSearchItems.isEmpty || !library.recents.isEmpty {
+                recentSearchSection(p: p, maxItems: 14)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundColor(p.accentLight.opacity(0.85))
+                    Text("Tape un titre, un artiste ou un album")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(p.textPrimary)
+                    Text("Tes derniers morceaux et recherches apparaîtront ici.")
+                        .font(.system(size: 13.5))
+                        .foregroundColor(p.textMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.vertical, 44)
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 8)
+        .padding(.bottom, player.current != nil ? 142 : 84)
+    }
+
+    @ViewBuilder
+    private func recentSearchSection(p: ZSPalette, maxItems: Int) -> some View {
+        if !library.recentSearchItems.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Recherches récentes")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(p.textPrimary)
+                    Spacer()
+                    Button("Effacer tout") {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                             library.clearSearches()
                         }
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(p.accentLight)
                     }
-                    .padding(.horizontal, 16)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(p.accentLight)
+                }
+                .padding(.horizontal, 16)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(library.searches, id: \.self) { item in
-                                Button {
-                                    Task { await executeSearch(item) }
-                                } label: {
-                                    Text(item)
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundColor(p.textPrimary)
-                                        .padding(.horizontal, 14)
-                                        .frame(height: 34)
-                                        .background(p.cardFill)
-                                        .clipShape(Capsule())
-                                        .overlay(Capsule().strokeBorder(p.edge, lineWidth: 0.8))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(library.recentSearchItems.prefix(maxItems))) { item in
+                        recentSearchRow(item, p: p)
                     }
                 }
             }
+        } else if !library.recents.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Derniers sons écoutés")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(p.textPrimary)
+                    .padding(.horizontal, 16)
+
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(library.recents.prefix(maxItems))) { track in
+                        recentTrackRow(track, removableId: nil, p: p)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recentSearchRow(_ item: RecentSearchItem, p: ZSPalette) -> some View {
+        switch item.kind {
+        case .track:
+            if let track = item.track {
+                recentTrackRow(track, removableId: item.id, p: p)
+            }
+        case .collection:
+            if let col = item.collection {
+                HStack(spacing: 12) {
+                    Button {
+                        Haptics.light()
+                        library.recordSearchCollection(col)
+                        isFocused = false
+                        if col.kind == .artist {
+                            nav.push(.artist(id: col.id, name: col.title))
+                        } else {
+                            nav.push(.collection(col))
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            CachedAsyncImage(
+                                urlString: sizedThumb(col.thumbnail, px: 140),
+                                cornerRadius: 8,
+                                isCircle: col.kind == .artist
+                            )
+                            .frame(width: 48, height: 48)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(col.zsDisplayTitle)
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundColor(p.textPrimary)
+                                    .lineLimit(1)
+                                Text(col.displaySubtitle)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.textMuted)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressScaleStyle(scale: 0.985))
+
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            library.removeRecentSearchItem(id: item.id)
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(p.textMuted)
+                            .frame(width: 36, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 5)
+            }
+        case .query:
+            if let q = item.query, !q.isEmpty {
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await executeSearch(q) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                Circle()
+                                    .fill(p.cardFillStrong)
+                                    .overlay(Circle().strokeBorder(p.edge, lineWidth: 0.8))
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(p.textSecondary)
+                            }
+                            .frame(width: 48, height: 48)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(q)
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundColor(p.textPrimary)
+                                    .lineLimit(1)
+                                Text("Recherche")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.textMuted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressScaleStyle(scale: 0.985))
+
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            library.removeRecentSearchItem(id: item.id)
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(p.textMuted)
+                            .frame(width: 36, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 5)
+            }
+        }
+    }
+
+    private func recentTrackRow(_ track: Track, removableId: String?, p: ZSPalette) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                Haptics.light()
+                library.recordSearchTrack(track)
+                isFocused = false
+                player.playMix(from: track, title: "Radio · \(track.title)")
+            } label: {
+                HStack(spacing: 12) {
+                    CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 140), cornerRadius: 7)
+                        .frame(width: 48, height: 48)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundColor(p.textPrimary)
+                            .lineLimit(1)
+                        Text("Titre · \(track.artist)")
+                            .font(.system(size: 13))
+                            .foregroundColor(p.textMuted)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.985))
+
+            if let removableId {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        library.removeRecentSearchItem(id: removableId)
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(p.textMuted)
+                        .frame(width: 36, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
+    }
+
+    @ViewBuilder
+    private func idleGenresView(p: ZSPalette) -> some View {
+        LazyVStack(alignment: .leading, spacing: 22) {
+            recentSearchSection(p: p, maxItems: 6)
 
             if moodGroups.isEmpty {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -843,15 +1106,26 @@ struct SearchView: View {
                     ForEach(availableFilters) { f in
                         Button {
                             Haptics.selection()
-                            filter = f
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                                filter = f
+                            }
                         } label: {
                             Text(f.rawValue)
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(filter == f ? .white : p.textSecondary)
                                 .padding(.horizontal, 15)
                                 .frame(height: 34)
-                                .background(filter == f ? p.accent : p.cardFill)
-                                .clipShape(Capsule())
+                                .background(
+                                    ZStack {
+                                        if filter == f {
+                                            Capsule()
+                                                .fill(p.accent)
+                                                .matchedGeometryEffect(id: "searchFilterPill", in: searchAnimNS)
+                                        } else {
+                                            Capsule().fill(p.cardFill)
+                                        }
+                                    }
+                                )
                         }
                     }
                 }
@@ -867,6 +1141,7 @@ struct SearchView: View {
                             .foregroundColor(p.textPrimary)
                             .padding(.horizontal, 16)
                         Button {
+                            library.recordSearchCollection(top)
                             if top.kind == .artist { nav.push(.artist(id: top.id, name: top.title)) }
                             else { nav.push(.collection(top)) }
                         } label: {
@@ -878,7 +1153,7 @@ struct SearchView: View {
                                 )
                                 .frame(width: 72, height: 72)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(top.title)
+                                    Text(top.zsDisplayTitle)
                                         .font(.system(size: 19, weight: .heavy))
                                         .foregroundColor(p.textPrimary)
                                         .lineLimit(1)
@@ -912,14 +1187,19 @@ struct SearchView: View {
                                 .foregroundColor(p.textPrimary)
                             Spacer()
                             if res.songs.count > 5 {
-                                Button("Tout voir") { filter = .songs }
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(p.accentLight)
+                                Button("Tout voir") {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                                        filter = .songs
+                                    }
+                                }
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(p.accentLight)
                             }
                         }
                         .padding(.horizontal, 16)
                         ForEach(Array(res.songs.prefix(5).enumerated()), id: \.offset) { idx, track in
                             TrackRowView(track: track, index: idx) {
+                                library.recordSearchTrack(track)
                                 player.playMix(from: track, title: "Radio · \(track.title)")
                             }
                         }
@@ -929,27 +1209,37 @@ struct SearchView: View {
                 if !res.artists.isEmpty {
                     ShelfView(
                         shelf: Shelf(id: "s-artists", title: "Artistes", collections: res.artists),
-                        onOpenCollection: { nav.push(.artist(id: $0.id, name: $0.title)) },
+                        onOpenCollection: { col in
+                            library.recordSearchCollection(col)
+                            nav.push(.artist(id: col.id, name: col.title))
+                        },
                         onPlayTrack: { _ in }
                     )
                 }
                 if !res.albums.isEmpty {
                     ShelfView(
                         shelf: Shelf(id: "s-albums", title: "Albums", collections: res.albums),
-                        onOpenCollection: { nav.push(.collection($0)) },
+                        onOpenCollection: { col in
+                            library.recordSearchCollection(col)
+                            nav.push(.collection(col))
+                        },
                         onPlayTrack: { _ in }
                     )
                 }
                 if !res.playlists.isEmpty {
                     ShelfView(
                         shelf: Shelf(id: "s-playlists", title: "Playlists", collections: res.playlists),
-                        onOpenCollection: { nav.push(.collection($0)) },
+                        onOpenCollection: { col in
+                            library.recordSearchCollection(col)
+                            nav.push(.collection(col))
+                        },
                         onPlayTrack: { _ in }
                     )
                 }
             } else if filter == .songs {
                 ForEach(Array(res.songs.enumerated()), id: \.offset) { idx, track in
                     TrackRowView(track: track, index: idx) {
+                        library.recordSearchTrack(track)
                         player.playMix(from: track, title: "Radio · \(track.title)")
                     }
                 }
@@ -964,6 +1254,7 @@ struct SearchView: View {
                 }()
                 ForEach(items) { col in
                     Button {
+                        library.recordSearchCollection(col)
                         if col.kind == .artist { nav.push(.artist(id: col.id, name: col.title)) }
                         else { nav.push(.collection(col)) }
                     } label: {
@@ -975,7 +1266,7 @@ struct SearchView: View {
                             )
                             .frame(width: 50, height: 50)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(col.title)
+                                Text(col.zsDisplayTitle)
                                     .font(.system(size: 15.5, weight: .semibold))
                                     .foregroundColor(p.textPrimary)
                                     .lineLimit(1)
