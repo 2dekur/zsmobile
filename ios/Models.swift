@@ -113,6 +113,28 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
             TrackArtist(name: name, browseId: idx == 0 ? artistId : nil)
         }
     }
+
+    static func == (lhs: Track, rhs: Track) -> Bool {
+        lhs.id == rhs.id
+            && lhs.title == rhs.title
+            && lhs.artist == rhs.artist
+            && lhs.artistId == rhs.artistId
+            && lhs.album == rhs.album
+            && lhs.albumId == rhs.albumId
+            && lhs.seconds == rhs.seconds
+            && lhs.thumbnail == rhs.thumbnail
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+        hasher.combine(artist)
+        hasher.combine(artistId)
+        hasher.combine(album)
+        hasher.combine(albumId)
+        hasher.combine(seconds)
+        hasher.combine(thumbnail)
+    }
 }
 
 struct CollectionItem: Identifiable, Codable, Hashable, Sendable {
