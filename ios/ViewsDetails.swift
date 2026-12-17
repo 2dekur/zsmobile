@@ -153,73 +153,18 @@ struct TrackRowView: View {
 
     var body: some View {
         let p = theme.palette
-        HStack(spacing: 12) {
-            Button(action: onPlay) {
-                HStack(spacing: 12) {
-                    if showNumber, let index {
-                        Group {
-                            if isCurrent {
-                                AnimatedEqualizer(isPlaying: player.isPlaying)
-                            } else {
-                                Text("\(index + 1)")
-                                    .font(.system(size: 14, weight: .medium).monospacedDigit())
-                                    .foregroundColor(p.textMuted)
-                            }
-                        }
-                        .frame(width: 26, alignment: .center)
-                    } else {
-                        ZStack {
-                            CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
-                                .frame(width: 48, height: 48)
-                            if isCurrent {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.black.opacity(0.45))
-                                    .frame(width: 48, height: 48)
-                                AnimatedEqualizer(isPlaying: player.isPlaying)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(track.title)
-                            .font(.system(size: 15.5, weight: isCurrent ? .semibold : .medium))
-                            .foregroundColor(isCurrent ? p.accentLight : p.textPrimary)
-                            .lineLimit(1)
-                        HStack(spacing: 4) {
-                            if library.isLiked(track.id) {
-                                Image(systemName: "heart.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(p.accentLight)
-                            }
-                            Text(track.artist + (showNumber && track.seconds > 0 ? " · \(formatTime(Double(track.seconds)))" : ""))
-                                .font(.system(size: 13))
-                                .foregroundColor(p.textMuted)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScaleStyle(scale: 0.985))
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                nav.openTrackMenu(track, playlistId: playlistId)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(p.textMuted)
-                    .frame(width: 40, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Options pour \(track.title)")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        TrackRowContent(
+            track: track,
+            index: index,
+            showNumber: showNumber,
+            isCurrent: isCurrent,
+            isPlaying: player.isPlaying,
+            isLiked: library.isLiked(track.id),
+            palette: p,
+            onPlay: onPlay,
+            onMenu: { nav.openTrackMenu(track, playlistId: playlistId) }
+        )
+        .equatable()
         .contextMenu {
             Button {
                 let liked = library.toggleLike(track)
@@ -241,10 +186,9 @@ struct TrackRowView: View {
             } label: {
                 Label("Radio du titre", systemImage: "dot.radiowaves.left.and.right")
             }
-            if !track.resolvedArtists.isEmpty {
-                let multi = track.resolvedArtists.count > 1
-                Button { nav.openArtists(for: track) } label: {
-                    Label(multi ? "Voir les artistes" : "Voir l'artiste", systemImage: multi ? "person.2.circle" : "person.circle")
+            if track.resolvedArtists.count == 1, let artistId = track.resolvedArtists.first?.browseId, !artistId.isEmpty {
+                Button { nav.openArtist(id: artistId, name: track.resolvedArtists[0].name) } label: {
+                    Label("Voir l'artiste", systemImage: "person.circle")
                 }
             }
             if let albumId = track.albumId, !albumId.isEmpty {
@@ -253,6 +197,96 @@ struct TrackRowView: View {
                 }
             }
         }
+    }
+}
+
+private struct TrackRowContent: View, Equatable {
+    let track: Track
+    let index: Int?
+    let showNumber: Bool
+    let isCurrent: Bool
+    let isPlaying: Bool
+    let isLiked: Bool
+    let palette: ZSPalette
+    let onPlay: () -> Void
+    let onMenu: () -> Void
+
+    static func == (lhs: TrackRowContent, rhs: TrackRowContent) -> Bool {
+        lhs.track == rhs.track
+            && lhs.index == rhs.index
+            && lhs.showNumber == rhs.showNumber
+            && lhs.isCurrent == rhs.isCurrent
+            && lhs.isPlaying == rhs.isPlaying
+            && lhs.isLiked == rhs.isLiked
+            && lhs.palette == rhs.palette
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onPlay) {
+                HStack(spacing: 12) {
+                    if showNumber, let index {
+                        Group {
+                            if isCurrent {
+                                AnimatedEqualizer(isPlaying: isPlaying)
+                            } else {
+                                Text("\(index + 1)")
+                                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                                    .foregroundColor(palette.textMuted)
+                            }
+                        }
+                        .frame(width: 26, alignment: .center)
+                    } else {
+                        ZStack {
+                            CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
+                                .frame(width: 48, height: 48)
+                            if isCurrent {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.black.opacity(0.45))
+                                    .frame(width: 48, height: 48)
+                                AnimatedEqualizer(isPlaying: isPlaying)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text(track.title)
+                            .font(.system(size: 15.5, weight: isCurrent ? .semibold : .medium))
+                            .foregroundColor(isCurrent ? palette.accentLight : palette.textPrimary)
+                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            if isLiked {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(palette.accentLight)
+                            }
+                            Text(track.artist + (showNumber && track.seconds > 0 ? " · \(formatTime(Double(track.seconds)))" : ""))
+                                .font(.system(size: 13))
+                                .foregroundColor(palette.textMuted)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.985))
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onMenu) {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(palette.textMuted)
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Options pour \(track.title)")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
     }
 }
 
@@ -1286,7 +1320,7 @@ struct TrackActionSheet: View {
                             Task { await player.startRadio(for: track) }
                         }
 
-                        if !track.resolvedArtists.isEmpty {
+                        if nav.fullPlayerPresented, !track.resolvedArtists.isEmpty {
                             let multi = track.resolvedArtists.count > 1
                             sheetAction(
                                 icon: multi ? "person.2.circle" : "person.circle",
@@ -1294,6 +1328,10 @@ struct TrackActionSheet: View {
                                 label: multi ? "Voir les artistes" : "Voir l'artiste"
                             ) {
                                 nav.openArtists(for: track)
+                            }
+                        } else if track.resolvedArtists.count == 1, let aid = track.resolvedArtists.first?.browseId, !aid.isEmpty {
+                            sheetAction(icon: "person.circle", tint: p.textMuted, label: "Voir l'artiste") {
+                                nav.openArtist(id: aid, name: track.resolvedArtists[0].name)
                             }
                         }
 

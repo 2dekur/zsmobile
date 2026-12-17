@@ -217,33 +217,22 @@ struct MiniPlayerBar: View {
 
         ZStack(alignment: .top) {
             HStack(spacing: 11) {
-                HStack(spacing: 10) {
-                    Button {
-                        Haptics.light()
+                Button {
+                    Haptics.light()
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                         nav.fullPlayerPresented = true
-                    } label: {
+                    }
+                } label: {
+                    HStack(spacing: 10) {
                         CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 140), cornerRadius: 8)
                             .id(track.id)
                             .frame(width: 42, height: 42)
-                    }
-                    .buttonStyle(.plain)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Button {
-                            Haptics.light()
-                            nav.fullPlayerPresented = true
-                        } label: {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(track.title)
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundColor(p.textPrimary)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            nav.openArtists(for: track)
-                        } label: {
                             HStack(spacing: 4) {
                                 Text(track.artist)
                                     .font(.system(size: 12))
@@ -256,13 +245,12 @@ struct MiniPlayerBar: View {
                                         .lineLimit(1)
                                 }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
 
                 Button {
@@ -426,6 +414,7 @@ struct FullPlayerView: View {
                                         .lineLimit(1)
 
                                     Button {
+                                        Haptics.light()
                                         nav.openArtists(for: track)
                                     } label: {
                                         HStack(spacing: 4) {

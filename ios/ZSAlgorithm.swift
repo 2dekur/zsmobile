@@ -1071,3 +1071,258 @@ enum ZSAlgorithm {
         }
     }
 }
+
+// MARK: - Local RecommendationEngine (v0.0.5: Affinity Scoring + 60/40 Mix & Anti-Repeat)
+
+struct RecommendationState: Codable, Hashable, Sendable {
+    var artistScores: [String: Double] = [:]
+    var moodScores: [String: Double] = [:]
+    var trackScores: [String: Double] = [:]
+    var lastUpdated: [String: Date] = [:]
+    var recentTrackIds: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        artistScores = try c.decodeIfPresent([String: Double].self, forKey: .artistScores) ?? [:]
+        moodScores = try c.decodeIfPresent([String: Double].self, forKey: .moodScores) ?? [:]
+        trackScores = try c.decodeIfPresent([String: Double].self, forKey: .trackScores) ?? [:]
+        lastUpdated = try c.decodeIfPresent([String: Date].self, forKey: .lastUpdated) ?? [:]
+        recentTrackIds = try c.decodeIfPresent([String].self, forKey: .recentTrackIds) ?? []
+    }
+}
+
+enum RecommendationEngine {
+    static let likeWeight: Double = 3.0
+    static let fullListenWeight: Double = 2.0
+    static let earlySkipWeight: Double = -2.0
+    static let halfLifeDays: Double = 21.0
+    private static let ln2 = 0.6931471805599453
+
+    static func recencyFactor(since date: Date, now: Date = Date()) -> Double {
+        let ageDays = max(0.0, now.timeIntervalSince(date) / 86_400.0)
+        return max(0.15, exp(-ln2 * ageDays / halfLifeDays))
+    }
+
+    private static func decayedValue(_ raw: Double, updatedAt: Date?, now: Date) -> Double {
+        guard let updatedAt else { return raw }
+        return raw * recencyFactor(since: updatedAt, now: now)
+    }
+
+    private static func applyDelta(
+        artistKey: String,
+        delta: Double,
+        state: inout RecommendationState,
+        now: Date
+    ) {
+        guard !artistKey.isEmpty else { return }
+        let base = decayedValue(state.artistScores[artistKey] ?? 0, updatedAt: state.lastUpdated[artistKey], now: now)
+        state.artistScores[artistKey] = min(80.0, max(-40.0, base + delta))
+        state.lastUpdated[artistKey] = now
+    }
+
+    private static func applyMoodDelta(_ mood: String?, delta: Double, state: inout RecommendationState, now: Date) {
+        guard let mood, !mood.isEmpty else { return }
+        let key = mood.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return }
+        let base = decayedValue(state.moodScores[key] ?? 0, updatedAt: state.lastUpdated["m:\(key)"], now: now)
+        state.moodScores[key] = min(80.0, max(-40.0, base + delta))
+        state.lastUpdated["m:\(key)"] = now
+    }
+
+    static func recordLike(
+        track: Track,
+        liked: Bool,
+        mood: String? = nil,
+        state: inout RecommendationState,
+        now: Date = Date()
+    ) {
+        let primaryDelta = liked ? likeWeight : -(likeWeight * 0.5)
+        let featDelta = liked ? 1.8 : -0.9
+        let artists = ZSAlgorithm.allArtists(track)
+        if let primary = artists.first {
+            applyDelta(artistKey: primary, delta: primaryDelta, state: &state, now: now)
+        }
+        for feat in artists.dropFirst() {
+            applyDelta(artistKey: feat, delta: featDelta, state: &state, now: now)
+        }
+        let baseTrack = decayedValue(state.trackScores[track.id] ?? 0, updatedAt: state.lastUpdated["t:\(track.id)"], now: now)
+        state.trackScores[track.id] = min(40.0, max(-20.0, baseTrack + primaryDelta))
+        state.lastUpdated["t:\(track.id)"] = now
+        applyMoodDelta(mood, delta: liked ? 2.0 : -1.0, state: &state, now: now)
+    }
+
+    static func recordFullListen(
+        track: Track,
+        mood: String? = nil,
+        state: inout RecommendationState,
+        now: Date = Date()
+    ) {
+        let artists = ZSAlgorithm.allArtists(track)
+        if let primary = artists.first {
+            applyDelta(artistKey: primary, delta: fullListenWeight, state: &state, now: now)
+        }
+        for feat in artists.dropFirst() {
+            applyDelta(artistKey: feat, delta: 1.2, state: &state, now: now)
+        }
+        let baseTrack = decayedValue(state.trackScores[track.id] ?? 0, updatedAt: state.lastUpdated["t:\(track.id)"], now: now)
+        state.trackScores[track.id] = min(40.0, max(-20.0, baseTrack + fullListenWeight))
+        state.lastUpdated["t:\(track.id)"] = now
+        applyMoodDelta(mood, delta: 1.2, state: &state, now: now)
+
+        state.recentTrackIds.removeAll { $0 == track.id }
+        state.recentTrackIds.insert(track.id, at: 0)
+        if state.recentTrackIds.count > 40 {
+            state.recentTrackIds = Array(state.recentTrackIds.prefix(40))
+        }
+    }
+
+    static func recordEarlySkip(
+        track: Track,
+        mood: String? = nil,
+        state: inout RecommendationState,
+        now: Date = Date()
+    ) {
+        let primary = ZSAlgorithm.primaryArtist(track)
+        if !primary.isEmpty {
+            applyDelta(artistKey: primary, delta: earlySkipWeight, state: &state, now: now)
+        }
+        let baseTrack = decayedValue(state.trackScores[track.id] ?? 0, updatedAt: state.lastUpdated["t:\(track.id)"], now: now)
+        state.trackScores[track.id] = min(40.0, max(-20.0, baseTrack + earlySkipWeight))
+        state.lastUpdated["t:\(track.id)"] = now
+        applyMoodDelta(mood, delta: -1.0, state: &state, now: now)
+    }
+
+    static func effectiveArtistScore(_ artistKey: String, state: RecommendationState, now: Date = Date()) -> Double {
+        let raw = state.artistScores[artistKey] ?? 0
+        guard raw != 0 else { return 0 }
+        return decayedValue(raw, updatedAt: state.lastUpdated[artistKey], now: now)
+    }
+
+    static func scoreTrack(
+        _ track: Track,
+        state: RecommendationState,
+        profile: ListenerProfile,
+        now: Date = Date()
+    ) -> Double {
+        let artists = ZSAlgorithm.allArtists(track)
+        let primary = artists.first ?? ""
+        let artistScore = effectiveArtistScore(primary, state: state, now: now)
+        let featBonus = artists.dropFirst().reduce(0.0) { $0 + 0.35 * effectiveArtistScore($1, state: state, now: now) }
+        let trackRaw = state.trackScores[track.id] ?? 0
+        let trackScore = trackRaw != 0 ? decayedValue(trackRaw, updatedAt: state.lastUpdated["t:\(track.id)"], now: now) : 0
+        let profileScore = (profile.artistAffinity[primary] ?? 0) * 4.0
+        let likedBoost = profile.likedArtists.contains(primary) ? 1.5 : 0.0
+        let skipPenalty = Double(profile.skippedTracks[track.id] ?? 0) * 2.0
+        return artistScore * 0.55 + featBonus + trackScore * 0.65 + profileScore + likedBoost - skipPenalty
+    }
+
+    static func buildSmartMix(
+        candidates: [Track],
+        seed: Track?,
+        state: RecommendationState,
+        profile: ListenerProfile,
+        limit: Int = 30,
+        now: Date = Date()
+    ) -> [Track] {
+        guard limit > 0, !candidates.isEmpty else { return [] }
+        let excluded = Set(state.recentTrackIds).union(profile.session.playedIds).union(profile.dislikedTrackIds)
+        var seenIds = Set<String>()
+        if let seed { seenIds.insert(seed.id) }
+
+        var filtered: [Track] = []
+        for t in candidates {
+            guard !t.id.isEmpty, seenIds.insert(t.id).inserted else { continue }
+            guard !profile.dislikedTrackIds.contains(t.id) else { continue }
+            if !excluded.contains(t.id) {
+                filtered.append(t)
+            }
+        }
+        if filtered.count < min(6, candidates.count) {
+            for t in candidates where !profile.dislikedTrackIds.contains(t.id) && seenIds.insert(t.id).inserted {
+                filtered.append(t)
+            }
+        }
+
+        let seedArtists = Set(seed.map(ZSAlgorithm.allArtists) ?? [])
+        var familiar: [Track] = []
+        var discovery: [Track] = []
+        for t in filtered {
+            let primary = ZSAlgorithm.primaryArtist(t)
+            let effScore = effectiveArtistScore(primary, state: state, now: now)
+            let isFamiliar = profile.knownArtists.contains(primary)
+                || profile.likedArtists.contains(primary)
+                || effScore > 0.5
+                || seedArtists.contains(primary)
+            if isFamiliar {
+                familiar.append(t)
+            } else {
+                discovery.append(t)
+            }
+        }
+
+        familiar.sort { scoreTrack($0, state: state, profile: profile, now: now) > scoreTrack($1, state: state, profile: profile, now: now) }
+        discovery.sort { scoreTrack($0, state: state, profile: profile, now: now) > scoreTrack($1, state: state, profile: profile, now: now) }
+
+        // Interleave at ~60% familiar / ~40% discovery (3 : 2) without consecutive same-artist tracks
+        var out: [Track] = []
+        var fIdx = 0
+        var dIdx = 0
+        var step = 0
+        var lastArtist = seed.map(ZSAlgorithm.primaryArtist) ?? ""
+
+        func takeNext(from list: [Track], index: inout Int) -> Track? {
+            while index < list.count && out.contains(where: { $0.id == list[index].id }) {
+                index += 1
+            }
+            guard index < list.count else { return nil }
+            if !lastArtist.isEmpty, ZSAlgorithm.primaryArtist(list[index]) == lastArtist {
+                if let altOffset = (index..<min(list.count, index + 8)).first(where: { i in
+                    ZSAlgorithm.primaryArtist(list[i]) != lastArtist && !out.contains(where: { $0.id == list[i].id })
+                }) {
+                    var mutable = list
+                    let picked = mutable[altOffset]
+                    if index == altOffset { index += 1 }
+                    return picked
+                }
+            }
+            let picked = list[index]
+            index += 1
+            return picked
+        }
+
+        while out.count < limit && (fIdx < familiar.count || dIdx < discovery.count) {
+            let preferDiscovery = (step % 5 == 2 || step % 5 == 4)
+            let chosen: Track?
+            if preferDiscovery {
+                chosen = takeNext(from: discovery, index: &dIdx) ?? takeNext(from: familiar, index: &fIdx)
+            } else {
+                chosen = takeNext(from: familiar, index: &fIdx) ?? takeNext(from: discovery, index: &dIdx)
+            }
+            if let chosen {
+                let pa = ZSAlgorithm.primaryArtist(chosen)
+                if pa.isEmpty || pa != lastArtist {
+                    out.append(chosen)
+                    lastArtist = pa
+                } else {
+                    // Fallback attempt from the other bucket before accepting same artist
+                    let backup = preferDiscovery ? takeNext(from: familiar, index: &fIdx) : takeNext(from: discovery, index: &dIdx)
+                    if let backup, ZSAlgorithm.primaryArtist(backup) != lastArtist {
+                        out.append(backup)
+                        lastArtist = ZSAlgorithm.primaryArtist(backup)
+                        out.append(chosen)
+                        lastArtist = pa
+                    } else {
+                        out.append(chosen)
+                        lastArtist = pa
+                    }
+                }
+            } else {
+                break
+            }
+            step += 1
+        }
+        return Array(out.prefix(limit))
+    }
+}

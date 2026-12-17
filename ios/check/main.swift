@@ -347,4 +347,42 @@ let structuredTrack = Track(
 )
 precondition(structuredTrack.resolvedArtists.count == 2 && structuredTrack.resolvedArtists[1].browseId == "UC_B", "Structured artists must preserve browseId")
 
+// 10. RecommendationEngine scoring, decay & 60/40 smart mix checks
+var recState = RecommendationState()
+let recNow = Date()
+let likedTrack = Track(id: "rec_like", title: "Track A", artist: "ArtistAlpha", seconds: 180)
+let listenTrack = Track(id: "rec_listen", title: "Track B", artist: "ArtistBeta", seconds: 200)
+let skipTrack = Track(id: "rec_skip", title: "Track C", artist: "ArtistGamma", seconds: 210)
+RecommendationEngine.recordLike(track: likedTrack, liked: true, state: &recState, now: recNow)
+RecommendationEngine.recordFullListen(track: listenTrack, state: &recState, now: recNow)
+RecommendationEngine.recordEarlySkip(track: skipTrack, state: &recState, now: recNow)
+precondition(abs((recState.artistScores["artistalpha"] ?? 0) - 3.0) < 0.01, "Like weight should be +3.0")
+precondition(abs((recState.artistScores["artistbeta"] ?? 0) - 2.0) < 0.01, "Full listen weight should be +2.0")
+precondition(abs((recState.artistScores["artistgamma"] ?? 0) - (-2.0)) < 0.01, "Early skip weight should be -2.0")
+let agedScore = RecommendationEngine.effectiveArtistScore("artistalpha", state: recState, now: recNow.addingTimeInterval(21 * 86_400))
+precondition(agedScore > 1.4 && agedScore < 1.6, "21-day half-life decay mismatch: \(agedScore)")
+
+let fam1 = Track(id: "f1", title: "F1", artist: "ArtistAlpha", seconds: 180)
+let fam2 = Track(id: "f2", title: "F2", artist: "ArtistBeta", seconds: 180)
+let fam3 = Track(id: "f3", title: "F3", artist: "ArtistAlpha", seconds: 180)
+let disc1 = Track(id: "d1", title: "D1", artist: "NewOne", seconds: 180)
+let disc2 = Track(id: "d2", title: "D2", artist: "NewTwo", seconds: 180)
+let baseProfile = ListenerProfile(likedArtists: ["artistalpha"], knownArtists: ["artistalpha", "artistbeta"], recentIds: [], skippedTracks: [:], skippedArtists: [:])
+let smartMix = RecommendationEngine.buildSmartMix(
+    candidates: [likedTrack, fam1, fam2, fam3, disc1, disc2],
+    seed: nil,
+    state: recState,
+    profile: baseProfile,
+    limit: 5,
+    now: recNow
+)
+precondition(!smartMix.isEmpty && !smartMix.contains(where: { $0.id == "rec_listen" }), "Anti-repeat should exclude recently listened track")
+for i in 1..<smartMix.count {
+    let prevA = ZSAlgorithm.primaryArtist(smartMix[i - 1])
+    let curA = ZSAlgorithm.primaryArtist(smartMix[i])
+    if prevA == curA {
+        preconditionFailure("Two consecutive tracks by same artist in smartMix: \(prevA)")
+    }
+}
+
 print("all iOS core checks ok")

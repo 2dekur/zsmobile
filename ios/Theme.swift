@@ -2,7 +2,8 @@
 import SwiftUI
 import UIKit
 
-struct ZSPalette {
+struct ZSPalette: Equatable {
+    static func == (lhs: ZSPalette, rhs: ZSPalette) -> Bool { lhs.theme == rhs.theme }
     let theme: AppTheme
     let bg: Color
     let surface: Color
@@ -382,8 +383,8 @@ actor ImageLoader {
     static let shared = ImageLoader()
     nonisolated static let memoryCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 450
-        c.totalCostLimit = 90 * 1024 * 1024
+        c.countLimit = 600
+        c.totalCostLimit = 120 * 1024 * 1024
         return c
     }()
 
@@ -391,7 +392,7 @@ actor ImageLoader {
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
 
     init() {
-        let cache = URLCache(memoryCapacity: 24 * 1024 * 1024, diskCapacity: 150 * 1024 * 1024, diskPath: "zs_img_cache")
+        let cache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 220 * 1024 * 1024, diskPath: "zs_img_cache")
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = cache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
@@ -481,5 +482,19 @@ struct CachedAsyncImage: View {
                     loadedURL = urlString
                 }
             }
+    }
+}
+
+struct ShimmerBox: View {
+    var cornerRadius: CGFloat = 10
+    @EnvironmentObject private var theme: ThemeManager
+    @State private var pulse = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(theme.palette.cardFill)
+            .opacity(pulse ? 0.45 : 0.9)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
+            .onAppear { pulse = true }
     }
 }

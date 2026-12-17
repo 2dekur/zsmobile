@@ -373,6 +373,7 @@ enum YouTube {
     static func buildMix(
         seed: Track,
         profile: ListenerProfile,
+        recommendationState: RecommendationState = RecommendationState(),
         liked: [Track],
         recent: [Track],
         mode: AlgoMode,
@@ -406,14 +407,23 @@ enum YouTube {
                 radios.append(peerRadio)
             }
         }
-        return ZSAlgorithm.buildMix(
+        let algoMixed = ZSAlgorithm.buildMix(
             seed: seed,
             radios: radios,
             profile: profile,
             mode: mode,
-            limit: limit,
+            limit: max(limit, 36),
             diversitySeed: ZSAlgorithm.localDay()
         )
+        let pool = algoMixed + radios.flatMap { $0 }
+        let smart = RecommendationEngine.buildSmartMix(
+            candidates: pool,
+            seed: seed,
+            state: recommendationState,
+            profile: profile,
+            limit: limit
+        )
+        return smart.isEmpty ? Array(algoMixed.prefix(limit)) : smart
     }
 
     /// Generates Discover Weekly from up to 4 diverse taste-profile seeds in parallel.

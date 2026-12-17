@@ -64,6 +64,7 @@ private struct LibraryPayload: Codable {
     var discoverWeeklyWeek: Int? = nil
     var discoverWeeklyTracks: [Track] = []
     var preferencesSnapshot: UserPreferencesSnapshot? = nil
+    var recommendationState: RecommendationState = RecommendationState()
 
     init() {}
 
@@ -89,6 +90,7 @@ private struct LibraryPayload: Codable {
         discoverWeeklyWeek = try c.decodeIfPresent(Int.self, forKey: .discoverWeeklyWeek)
         discoverWeeklyTracks = try c.decodeIfPresent([Track].self, forKey: .discoverWeeklyTracks) ?? []
         preferencesSnapshot = try c.decodeIfPresent(UserPreferencesSnapshot.self, forKey: .preferencesSnapshot)
+        recommendationState = try c.decodeIfPresent(RecommendationState.self, forKey: .recommendationState) ?? RecommendationState()
     }
 }
 
@@ -112,6 +114,7 @@ final class LibraryStore: ObservableObject {
     @Published var dislikedTrackIds: [String] = []
     @Published var discoverWeeklyWeek: Int?
     @Published var discoverWeeklyTracks: [Track] = []
+    @Published var recommendationState = RecommendationState()
 
     // Audio, playback & ZS algorithm preferences
     @Published var wifiQuality: AudioQuality {
@@ -310,6 +313,7 @@ final class LibraryStore: ObservableObject {
         dislikedTrackIds = payload.dislikedTrackIds
         discoverWeeklyWeek = payload.discoverWeeklyWeek
         discoverWeeklyTracks = payload.discoverWeeklyTracks
+        recommendationState = payload.recommendationState
         dataVersion += 1
     }
 
@@ -369,6 +373,7 @@ final class LibraryStore: ObservableObject {
         payload.discoverWeeklyWeek = discoverWeeklyWeek
         payload.discoverWeeklyTracks = discoverWeeklyTracks
         payload.preferencesSnapshot = currentPreferencesSnapshot()
+        payload.recommendationState = recommendationState
         return payload
     }
 
@@ -501,11 +506,13 @@ final class LibraryStore: ObservableObject {
         Haptics.light()
         if isLiked(track.id) {
             likes.removeAll { $0.id == track.id }
+            RecommendationEngine.recordLike(track: track, liked: false, state: &recommendationState)
             dataVersion += 1
             scheduleSave()
             return false
         } else {
             likes.insert(track, at: 0)
+            RecommendationEngine.recordLike(track: track, liked: true, state: &recommendationState)
             dataVersion += 1
             scheduleSave()
             return true
@@ -553,6 +560,9 @@ final class LibraryStore: ObservableObject {
         if playLog.count > 2000 {
             playLog = Array(playLog.suffix(2000))
         }
+        if seconds >= 30 || (track.seconds > 0 && Double(seconds) >= Double(track.seconds) * 0.6) {
+            RecommendationEngine.recordFullListen(track: track, state: &recommendationState)
+        }
         dataVersion += 1
         scheduleSave()
     }
@@ -563,8 +573,28 @@ final class LibraryStore: ObservableObject {
         if !artist.isEmpty {
             skippedArtists[artist, default: 0] += 1
         }
+        RecommendationEngine.recordEarlySkip(track: track, state: &recommendationState)
         dataVersion += 1
         scheduleSave()
+    }
+
+    func resumeTracks(limit: Int = 16) -> [Track] {
+        var out: [Track] = []
+        var seen = Set<String>()
+        for t in recents where !isDisliked(t.id) && seen.insert(t.id).inserted {
+            out.append(t)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    func topRecommendedArtists(limit: Int = 5) -> [String] {
+        recommendationState.artistScores
+            .map { ($0.key, RecommendationEngine.effectiveArtistScore($0.key, state: recommendationState)) }
+            .filter { $0.1 > 0 }
+            .sorted { $0.1 > $1.1 }
+            .prefix(limit)
+            .map(\.0)
     }
 
     func resetSkips() {

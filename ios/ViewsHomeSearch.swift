@@ -141,10 +141,10 @@ struct HomeView: View {
                     forYouSection(p: p)
                 }
 
-                // ZS Mix Shelf (daily seeds + Zsound blue gradient + vector Z glyph)
+                // Mix artistes (ZS Mix + affinités artistes)
                 if !mixes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("ZS Mix")
+                        Text("Mix artistes")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundColor(p.textPrimary)
                             .padding(.horizontal, 16)
@@ -197,13 +197,13 @@ struct HomeView: View {
                     }
                 }
 
-                // "Ton mix ZS" powered by the full PC ZS Algorithm
+                // "Basé sur tes écoutes" powered by RecommendationEngine (60% familiar / 40% discovery)
                 if !tonMixTracks.isEmpty {
                     ShelfView(
-                        shelf: Shelf(id: "home-tonmix", title: "Ton mix ZS", tracks: tonMixTracks),
+                        shelf: Shelf(id: "home-tonmix", title: "Basé sur tes écoutes", tracks: tonMixTracks),
                         onOpenCollection: { nav.push(.collection($0)) },
                         onPlayTrack: { idx in
-                            player.playList(tonMixTracks, startAt: idx, source: PlaySource(title: "Ton mix ZS", kind: .mix))
+                            player.playList(tonMixTracks, startAt: idx, source: PlaySource(title: "Basé sur tes écoutes", kind: .mix))
                         }
                     )
                 }
@@ -219,28 +219,28 @@ struct HomeView: View {
                     )
                 }
 
-                // Recently Played Shelf
-                if !library.recents.isEmpty {
-                    let recents = Array(library.recents.prefix(20))
+                // "Reprendre" (resume recent tracks)
+                let resumeList = library.resumeTracks(limit: 16)
+                if !resumeList.isEmpty {
                     ShelfView(
-                        shelf: Shelf(id: "home-recents", title: "Écoutés récemment", tracks: recents),
+                        shelf: Shelf(id: "home-recents", title: "Reprendre", tracks: resumeList),
                         onOpenCollection: { nav.push(.collection($0)) },
                         onPlayTrack: { idx in
-                            let chosen = recents[idx]
+                            let chosen = resumeList[idx]
                             player.playMix(from: chosen, title: "Radio · \(chosen.title)")
                         }
                     )
                 }
 
-                // YouTube Music Home Shelves
+                // Home editorial shelves
                 if isLoading && activeShelves.isEmpty {
                     ForEach(0..<2, id: \.self) { _ in
                         VStack(alignment: .leading, spacing: 10) {
-                            RoundedRectangle(cornerRadius: 6).fill(p.cardFill).frame(width: 160, height: 20).padding(.horizontal, 16)
+                            ShimmerBox(cornerRadius: 6).frame(width: 160, height: 20).padding(.horizontal, 16)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(0..<4, id: \.self) { _ in
-                                        RoundedRectangle(cornerRadius: 11).fill(p.cardFill).frame(width: 146, height: 180)
+                                        ShimmerBox(cornerRadius: 11).frame(width: 146, height: 180)
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -489,6 +489,7 @@ struct HomeView: View {
                 let mix = await YouTube.buildMix(
                     seed: seed,
                     profile: profile,
+                    recommendationState: library.recommendationState,
                     liked: library.likes,
                     recent: library.recents,
                     mode: library.algoMode,
@@ -506,6 +507,7 @@ struct HomeView: View {
                 let mix = await YouTube.buildMix(
                     seed: top.seed,
                     profile: profile,
+                    recommendationState: library.recommendationState,
                     liked: library.likes,
                     recent: library.recents,
                     mode: .balanced,

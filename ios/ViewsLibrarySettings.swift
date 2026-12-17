@@ -16,6 +16,7 @@ struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
+    @Namespace private var libAnimNS
     @State private var filter: LibraryFilter = .all
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
@@ -66,22 +67,33 @@ struct LibraryView: View {
                         ForEach(LibraryFilter.allCases) { f in
                             Button {
                                 Haptics.selection()
-                                filter = f
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                                    filter = f
+                                }
                             } label: {
                                 Text(f.rawValue)
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundColor(filter == f ? .white : p.textSecondary)
                                     .padding(.horizontal, 15)
                                     .frame(height: 34)
-                                    .background(filter == f ? p.accent : p.cardFill)
-                                    .clipShape(Capsule())
+                                    .background(
+                                        ZStack {
+                                            if filter == f {
+                                                Capsule()
+                                                    .fill(p.accent)
+                                                    .matchedGeometryEffect(id: "libraryFilterPill", in: libAnimNS)
+                                            } else {
+                                                Capsule().fill(p.cardFill)
+                                            }
+                                        }
+                                    )
                             }
                         }
                     }
                     .padding(.horizontal, 16)
                 }
 
-                VStack(spacing: 2) {
+                LazyVStack(spacing: 2) {
                     if filter == .all || filter == .playlists {
                         Button {
                             nav.push(.liked)

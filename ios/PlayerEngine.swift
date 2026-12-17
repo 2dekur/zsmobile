@@ -316,6 +316,7 @@ final class PlayerEngine: ObservableObject {
             let mix = await YouTube.buildMix(
                 seed: seed,
                 profile: profile,
+                recommendationState: library.recommendationState,
                 liked: library.likes,
                 recent: library.recents,
                 mode: library.algoMode,
@@ -549,7 +550,7 @@ final class PlayerEngine: ObservableObject {
             finishCrossfade()
             return
         }
-        if manual, let cur = current, (isPlaying || listenedSeconds > 0), currentTime < max(20.0, duration * 0.25) {
+        if manual, let cur = current, (isPlaying || listenedSeconds > 0), currentTime < 30.0 {
             library.recordSkip(track: cur)
             let artist = ZSAlgorithm.primaryArtist(cur)
             if !artist.isEmpty {
@@ -1140,6 +1141,7 @@ final class PlayerEngine: ObservableObject {
             let recs = await YouTube.buildMix(
                 seed: seed,
                 profile: library.listenerProfile(session: session),
+                recommendationState: library.recommendationState,
                 liked: library.likes,
                 recent: library.recents,
                 mode: library.algoMode,
@@ -1163,10 +1165,11 @@ final class PlayerEngine: ObservableObject {
         let profile = library.listenerProfile(session: session)
         let liked = library.likes
         let recent = library.recents
+        let recState = library.recommendationState
         let mode = library.algoMode
         Task {
             defer { radioLoading = false }
-            let list = await YouTube.buildMix(seed: cur, profile: profile, liked: liked, recent: recent, mode: mode, limit: 25)
+            let list = await YouTube.buildMix(seed: cur, profile: profile, recommendationState: recState, liked: liked, recent: recent, mode: mode, limit: 25)
             let existing = Set(queue.map(\.id))
             let added = list.filter { !existing.contains($0.id) }
             if !added.isEmpty {
@@ -1186,6 +1189,7 @@ final class PlayerEngine: ObservableObject {
         let list = await YouTube.buildMix(
             seed: track,
             profile: library.listenerProfile(session: session),
+            recommendationState: library.recommendationState,
             liked: library.likes,
             recent: library.recents,
             mode: library.algoMode,
