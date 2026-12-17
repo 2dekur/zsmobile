@@ -1,0 +1,50 @@
+name: Zsound
+options:
+  bundleIdPrefix: app.zsound
+  deploymentTarget:
+    iOS: "16.0"
+
+targets:
+  Zsound:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ios
+        excludes:
+          - "check/**"
+          - "Info.plist"
+          - "ExportOptions.plist"
+      - path: build/Assets.xcassets
+    info:
+      path: build/Info-AppStore.plist
+      properties:
+        CFBundleDisplayName: Zsound
+        CFBundleIdentifier: app.zsound.proto
+        CFBundleName: Zsound
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: false
+        UIBackgroundModes:
+          - audio
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.zsound.proto
+        PRODUCT_NAME: Zsound
+        DEVELOPMENT_TEAM: 3M3XV49DF3
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.0.2"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: NO

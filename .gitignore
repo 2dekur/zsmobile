@@ -3,3 +3,5 @@ Payload/
 parser-check
 .DS_Store
 release/
+build/
+Zsound.xcodeproj/

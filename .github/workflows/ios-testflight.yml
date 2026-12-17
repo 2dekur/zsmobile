@@ -1,0 +1,185 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version marketing (ex: 0.0.2, vide = Info.plist)'
+        required: false
+        default: ''
+      build_number:
+        description: 'Numéro de build (vide = github.run_number)'
+        required: false
+        default: ''
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check App Store Connect secrets
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY_ID" ] || [ -z "$ISSUER_ID" ] || [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::Secrets manquants : vérifie APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID et APP_STORE_CONNECT_PRIVATE_KEY dans Settings > Secrets > Actions."
+            exit 1
+          fi
+
+      - name: Verify Bundle ID
+        run: |
+          python3 - <<'PY'
+          import plistlib, re, sys
+
+          with open("ios/Info.plist", "rb") as f:
+              plist = plistlib.load(f)
+          plist_bid = plist.get("CFBundleIdentifier")
+          if plist_bid != "app.zsound.proto":
+              print(f"Erreur ios/Info.plist CFBundleIdentifier: {plist_bid!r} != 'app.zsound.proto'", file=sys.stderr)
+              sys.exit(1)
+
+          with open("project.yml", "r", encoding="utf-8") as f:
+              proj = f.read()
+          m_prod = re.search(r"PRODUCT_BUNDLE_IDENTIFIER:\s*(\S+)", proj)
+          m_info = re.search(r"CFBundleIdentifier:\s*(\S+)", proj)
+          if not m_prod or m_prod.group(1) != "app.zsound.proto":
+              print("Erreur project.yml PRODUCT_BUNDLE_IDENTIFIER != app.zsound.proto", file=sys.stderr)
+              sys.exit(1)
+          if not m_info or m_info.group(1) != "app.zsound.proto":
+              print("Erreur project.yml CFBundleIdentifier != app.zsound.proto", file=sys.stderr)
+              sys.exit(1)
+
+          print("Bundle ID vérifié : app.zsound.proto")
+          PY
+
+      - name: Check parsers & audio logic
+        run: swiftc ios/Models.swift ios/AudioDSP.swift ios/ZSAlgorithm.swift ios/YouTube.swift ios/Lyrics.swift ios/check/main.swift -o parser-check && ./parser-check
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Prepare assets & generate Xcode project
+        id: prep
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_BUILD: ${{ github.event.inputs.build_number }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          mkdir -p build/Assets.xcassets/AppIcon.appiconset
+          cat > build/Assets.xcassets/Contents.json <<'JSON'
+          {
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          JSON
+          cat > build/Assets.xcassets/AppIcon.appiconset/Contents.json <<'JSON'
+          {
+            "images": [
+              {
+                "filename": "AppIcon-1024.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          JSON
+          sips -z 1024 1024 icon-512.png --out build/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png >/dev/null
+
+          VERSION="$INPUT_VERSION"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("ios/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          fi
+          BUILD="$INPUT_BUILD"
+          if [ -z "$BUILD" ]; then
+            BUILD="$RUN_NUM"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "Build Zsound v${VERSION} (${BUILD})"
+
+          xcodegen generate --spec project.yml
+
+      - name: Prepare App Store Connect API Key
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+
+          key_id = os.environ["KEY_ID"].strip()
+          raw = os.environ["PRIVATE_KEY"].strip()
+          if "BEGIN PRIVATE KEY" not in raw:
+              raw = base64.b64decode(raw).decode("utf-8").strip()
+
+          out_path = os.path.join(os.environ["RUNNER_TEMP"], f"AuthKey_{key_id}.p8")
+          with open(out_path, "w", encoding="utf-8", newline="\n") as f:
+              f.write(raw + "\n")
+          os.chmod(out_path, 0o600)
+          print(f"Clé API prête : {out_path}")
+          PY
+
+      - name: Build & archive iOS app
+        env:
+          VERSION: ${{ steps.prep.outputs.version }}
+          BUILD: ${{ steps.prep.outputs.build }}
+        run: |
+          xcodebuild archive \
+            -project Zsound.xcodeproj \
+            -scheme Zsound \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Zsound.xcarchive" \
+            MARKETING_VERSION="${VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Verify archive Info.plist
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, sys
+
+          plist_path = os.path.join(os.environ["RUNNER_TEMP"], "Zsound.xcarchive", "Products", "Applications", "Zsound.app", "Info.plist")
+          with open(plist_path, "rb") as f:
+              plist = plistlib.load(f)
+
+          bid = plist.get("CFBundleIdentifier")
+          enc = plist.get("ITSAppUsesNonExemptEncryption")
+          if bid != "app.zsound.proto":
+              print(f"Erreur archive CFBundleIdentifier: {bid!r} != 'app.zsound.proto'", file=sys.stderr)
+              sys.exit(1)
+          if enc is not False:
+              print(f"Erreur archive ITSAppUsesNonExemptEncryption: {enc!r} != False", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Archive OK : {bid} v{plist.get('CFBundleShortVersionString')} ({plist.get('CFBundleVersion')})")
+          PY
+
+      - name: Sign & upload to TestFlight
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Zsound.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist ios/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey_${KEY_ID}.p8" \
+            -authenticationKeyID "${KEY_ID}" \
+            -authenticationKeyIssuerID "${ISSUER_ID}"
+
+      - name: Cleanup API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
