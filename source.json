@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.2",
+          "buildVersion": "2",
+          "date": "2026-12-17",
+          "localizedDescription": "iOS: fix init ordering in LibraryStore and MainActor isolation in AudioTap",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
+          "size": 1444203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.1",
           "buildVersion": "1",
           "date": "2026-12-17",
@@ -37,11 +46,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.1",
+      "version": "0.0.2",
       "versionDate": "2026-12-17",
-      "versionDescription": "Zsound iOS v0.0.1: clean standalone mobile overhaul",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.1/Zsound.ipa",
-      "size": 1340439
+      "versionDescription": "iOS: fix init ordering in LibraryStore and MainActor isolation in AudioTap",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
+      "size": 1444203
     }
   ],
   "news": []
