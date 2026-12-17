@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.9",
+          "buildVersion": "9",
+          "date": "2026-12-17",
+          "localizedDescription": "Zsound v0.0.9 : optimisation complète pixel par pixel (noir pur OLED #000000, typographie #F5F5F7 / #A1A1AA, grille 4/8 pt), contrôles du lecteur redessinés (zones tactiles 48+ pt, rebond spring, décalage directionnel Suivant/Précédent, morphing Play/Pause 0 ms), pochette glissable synchronisée sans flash noir avec titre défilant, et fluidité 60/120 Hz.",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.9/Zsound.ipa",
+          "size": 2725780,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.8",
           "buildVersion": "8",
           "date": "2026-12-17",
@@ -100,11 +109,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.8",
+      "version": "0.0.9",
       "versionDate": "2026-12-17",
-      "versionDescription": "Zsound v0.0.8 : vrai mode hors-ligne complet (téléchargement local des titres, albums et playlists avec pochettes, paroles synchronisées et respect du palier ZS Quality ; lecture locale prioritaire à zéro data compatible crossfade ; interrupteur Mode hors-ligne avec bandeau discret et filtre Téléchargements dans Bibliothèque ; gestion du stockage en Mo/Go avec suppression individuelle ou globale) et Liquid Glass perfectionné haute fluidité 60/120 Hz.",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.8/Zsound.ipa",
-      "size": 2698478
+      "versionDescription": "Zsound v0.0.9 : optimisation complète pixel par pixel (noir pur OLED #000000, typographie #F5F5F7 / #A1A1AA, grille 4/8 pt), contrôles du lecteur redessinés (zones tactiles 48+ pt, rebond spring, décalage directionnel Suivant/Précédent, morphing Play/Pause 0 ms), pochette glissable synchronisée sans flash noir avec titre défilant, et fluidité 60/120 Hz.",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.9/Zsound.ipa",
+      "size": 2725780
     }
   ],
   "news": []
