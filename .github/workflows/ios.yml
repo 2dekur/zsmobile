@@ -1,5 +1,5 @@
-# Builds Zsound.ipa (AltStore / Sideloadly), publishes a GitHub Release,
-# and updates source.json so iOS users receive updates automatically in AltStore.
+# Builds Zsound.ipa (AltStore / Sideloadly) with Xcode 26+ / iOS 26 SDK (native Liquid Glass),
+# publishes a GitHub Release, and updates source.json so iOS users receive updates automatically in AltStore.
 name: iOS app
 on:
   push:
@@ -14,14 +14,38 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - name: Select Xcode 26+ & verify iOS 26 SDK
+        run: |
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          LATEST_XCODE="$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$LATEST_XCODE" ]; then
+            LATEST_XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcode-select -p
+          xcodebuild -version
+          SDK_LINE="$(xcodebuild -showsdks | grep -E 'iphoneos[0-9]+' | head -n 1 || true)"
+          echo "SDK actif : $SDK_LINE"
+          xcodebuild -showsdks | grep iphoneos
+          SDK_MAJOR="$(echo "$SDK_LINE" | sed -n 's/.*iphoneos\([0-9][0-9]*\).*/\1/p')"
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 26 ]; then
+            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 26. Xcode 26+ est requis pour le Liquid Glass natif."
+            exit 1
+          fi
+
       - name: Check parsers & audio logic
         run: swiftc ios/Models.swift ios/AudioDSP.swift ios/ZSAlgorithm.swift ios/YouTube.swift ios/Lyrics.swift ios/check/main.swift -o parser-check && ./parser-check
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
 
       - name: Build the app
         id: build
@@ -70,17 +94,66 @@ jobs:
             NOTES="$(git log -1 --pretty=%s)"
           fi
 
-          mkdir -p Payload/Zsound.app
-          sips -z 120 120 icon-512.png --out Payload/Zsound.app/AppIcon60x60@2x.png >/dev/null
-          sips -z 180 180 icon-512.png --out Payload/Zsound.app/AppIcon60x60@3x.png >/dev/null
-          sips -z 152 152 icon-512.png --out Payload/Zsound.app/AppIcon76x76@2x.png >/dev/null
+          mkdir -p build/Assets.xcassets/AppIcon.appiconset
+          cat > build/Assets.xcassets/Contents.json <<'JSON'
+          {
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          JSON
+          cat > build/Assets.xcassets/AppIcon.appiconset/Contents.json <<'JSON'
+          {
+            "images": [
+              {
+                "filename": "AppIcon-1024.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          JSON
+          sips -z 1024 1024 icon-512.png --out build/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png >/dev/null
 
-          xcrun -sdk iphoneos swiftc -target arm64-apple-ios16.0 -parse-as-library -O ios/*.swift -o Payload/Zsound.app/Zsound
+          xcodegen generate --spec project.yml
 
-          cp ios/Info.plist Payload/Zsound.app/Info.plist
+          xcodebuild \
+            -project Zsound.xcodeproj \
+            -scheme Zsound \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="${VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD}" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+          rm -rf Payload Zsound.ipa
+          mkdir -p Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/Zsound.app Payload/Zsound.app
+
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" Payload/Zsound.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" Payload/Zsound.app/Info.plist
 
+          echo "=== Mach-O SDK verification ==="
+          vtool -show-build Payload/Zsound.app/Zsound
+          if ! vtool -show-build Payload/Zsound.app/Zsound | grep -Eq "sdk (26|27)\."; then
+            echo "::error::Le binaire Zsound n'a pas été compilé avec le SDK iOS 26+."
+            exit 1
+          fi
+
+          rm -rf Payload/Zsound.app/_CodeSignature
           codesign --force --sign - Payload/Zsound.app
           zip -qr Zsound.ipa Payload
 
