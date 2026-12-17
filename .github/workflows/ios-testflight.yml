@@ -14,9 +14,19 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select Xcode & verify iOS SDK
+        run: |
+          LATEST_XCODE="$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcodebuild -showsdks | grep iphoneos
 
       - name: Check App Store Connect secrets
         env:
