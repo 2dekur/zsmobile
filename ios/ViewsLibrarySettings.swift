@@ -334,6 +334,7 @@ struct SettingsView: View {
     @State private var confirmClearHistory = false
     @State private var confirmClearSearches = false
     @State private var confirmRestoreBackup = false
+#if !TESTFLIGHT
     @State private var updateStatus: String = "Vérification…"
     @State private var latestRemoteVersion: String? = nil
     @State private var latestRemoteBuild: String? = nil
@@ -342,6 +343,7 @@ struct SettingsView: View {
     @State private var updateAvailable = false
 
     private let sourceURLString = "https://raw.githubusercontent.com/2dekur/zsmobile/main/source.json"
+#endif
 
     private var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
@@ -873,8 +875,10 @@ struct SettingsView: View {
                         }
                     }
 
+#if !TESTFLIGHT
                     // 5. Mises à jour automatiques (AltStore)
                     updatesGroup(p: p)
+#endif
 
                     // 6. À propos & Version
                     settingsGroup(title: "À propos", p: p) {
@@ -884,12 +888,21 @@ struct SettingsView: View {
                                 Text("Zsound iOS")
                                     .font(.system(size: 17, weight: .bold))
                                     .foregroundColor(p.textPrimary)
+#if TESTFLIGHT
+                                Text("Version \(appVersion) (build \(appBuild))")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(p.accentLight)
+                                Text("Lecteur audio · Paroles synchronisées")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(p.textMuted)
+#else
                                 Text("Version \(appVersion) (build \(appBuild)) · AltStore")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(p.accentLight)
                                 Text("Audio direct YouTube Music · Paroles LRCLIB")
                                     .font(.system(size: 12))
                                     .foregroundColor(p.textMuted)
+#endif
                             }
                             Spacer()
                         }
@@ -925,7 +938,9 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
         .task {
             cacheBytes = await ImageLoader.shared.diskUsageBytes()
+#if !TESTFLIGHT
             await checkForUpdates()
+#endif
         }
         .alert("Effacer l'historique d'écoute ?", isPresented: $confirmClearHistory) {
             Button("Annuler", role: .cancel) {}
@@ -1127,6 +1142,7 @@ struct SettingsView: View {
         }
     }
 
+#if !TESTFLIGHT
     private func updatesGroup(p: ZSPalette) -> some View {
         settingsGroup(title: "Mises à jour AltStore", p: p) {
             VStack(alignment: .leading, spacing: 8) {
@@ -1296,4 +1312,5 @@ struct SettingsView: View {
         }
         return false
     }
+#endif
 }

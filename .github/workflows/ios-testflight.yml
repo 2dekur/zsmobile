@@ -179,6 +179,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/Zsound.xcarchive" \
             MARKETING_VERSION="${VERSION}" \
             CURRENT_PROJECT_VERSION="${BUILD}" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) TESTFLIGHT' \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Verify archive Info.plist
