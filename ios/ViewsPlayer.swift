@@ -20,6 +20,30 @@ struct FloatingLiquidTabBar: View {
         let p = theme.palette
         let tabs = AppTab.allCases
 
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 12) {
+                tabBarContent(p: p, tabs: tabs, nativeGlass: true)
+                    .frame(height: barHeight)
+                    .frame(maxWidth: 420)
+                    .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
+            }
+        } else {
+            tabBarContent(p: p, tabs: tabs, nativeGlass: false)
+                .frame(height: barHeight)
+                .frame(maxWidth: 420)
+                .background(LiquidGlassSurface(cornerRadius: 29, isElevated: true))
+        }
+        #else
+        tabBarContent(p: p, tabs: tabs, nativeGlass: false)
+            .frame(height: barHeight)
+            .frame(maxWidth: 420)
+            .background(LiquidGlassSurface(cornerRadius: 29, isElevated: true))
+        #endif
+    }
+
+    @ViewBuilder
+    private func tabBarContent(p: ZSPalette, tabs: [AppTab], nativeGlass: Bool) -> some View {
         GeometryReader { geo in
             let width = max(1, geo.size.width)
             let slotWidth = (width - insetH * 2) / CGFloat(tabs.count)
@@ -30,59 +54,82 @@ struct FloatingLiquidTabBar: View {
             let lensX = dragCenterX.map { rubberClamp($0, min: minX, max: maxX) } ?? restingX
 
             ZStack {
-                // Single-pass refractive Liquid Glass droplet (no double .ultraThinMaterial blur for 120Hz zero-lag)
                 let lensW = isDragging ? slotWidth * 1.16 : slotWidth
                 let lensH: CGFloat = isDragging ? 60 : 48
 
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: isDragging
-                                ? [Color.white.opacity(0.28), p.accent.opacity(0.22), Color.white.opacity(0.08)]
-                                : [Color.white.opacity(p.isOLED ? 0.16 : 0.18), p.accent.opacity(p.isOLED ? 0.08 : 0.12), Color.white.opacity(0.04)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        LinearGradient(
-                            colors: [Color.white.opacity(isDragging ? 0.34 : 0.18), .clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                        .clipShape(Capsule(style: .continuous))
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: isDragging
-                                        ? [
-                                            Color.white.opacity(0.82),
-                                            p.accentLight.opacity(0.65),
-                                            p.violet.opacity(0.45),
-                                            Color.white.opacity(0.42),
-                                        ]
-                                        : [
-                                            Color.white.opacity(0.36),
-                                            Color.white.opacity(0.08),
-                                            p.accentLight.opacity(0.20),
-                                        ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: isDragging ? 1.4 : 0.85
+                if nativeGlass {
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: isDragging
+                                    ? [Color.white.opacity(0.24), p.accent.opacity(0.18), Color.white.opacity(0.08)]
+                                    : [Color.white.opacity(0.15), Color.white.opacity(0.06)],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
-                    )
-                    .shadow(
-                        color: isDragging ? p.accent.opacity(0.30) : Color.black.opacity(0.18),
-                        radius: isDragging ? 14 : 6,
-                        y: isDragging ? 4 : 2
-                    )
-                    .frame(width: lensW, height: lensH)
-                    .offset(x: lensX - width / 2)
-                    .animation(isDragging ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: lensX)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    Color.white.opacity(isDragging ? 0.52 : 0.16),
+                                    lineWidth: isDragging ? 1.1 : 0.65
+                                )
+                        )
+                        .frame(width: lensW, height: lensH)
+                        .offset(x: lensX - width / 2)
+                        .animation(isDragging ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: lensX)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+                } else {
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: isDragging
+                                    ? [Color.white.opacity(0.28), p.accent.opacity(0.22), Color.white.opacity(0.08)]
+                                    : [Color.white.opacity(p.isOLED ? 0.16 : 0.18), p.accent.opacity(p.isOLED ? 0.08 : 0.12), Color.white.opacity(0.04)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isDragging ? 0.34 : 0.18), .clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                            .clipShape(Capsule(style: .continuous))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: isDragging
+                                            ? [
+                                                Color.white.opacity(0.82),
+                                                p.accentLight.opacity(0.65),
+                                                p.violet.opacity(0.45),
+                                                Color.white.opacity(0.42),
+                                            ]
+                                            : [
+                                                Color.white.opacity(0.36),
+                                                Color.white.opacity(0.08),
+                                                p.accentLight.opacity(0.20),
+                                            ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: isDragging ? 1.4 : 0.85
+                                )
+                        )
+                        .shadow(
+                            color: isDragging ? p.accent.opacity(0.30) : Color.black.opacity(0.18),
+                            radius: isDragging ? 14 : 6,
+                            y: isDragging ? 4 : 2
+                        )
+                        .frame(width: lensW, height: lensH)
+                        .offset(x: lensX - width / 2)
+                        .animation(isDragging ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: lensX)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+                }
 
                 // Tab icons & labels with live proximity magnification under the glass lens
                 HStack(spacing: 0) {
@@ -138,9 +185,6 @@ struct FloatingLiquidTabBar: View {
                     }
             )
         }
-        .frame(height: barHeight)
-        .frame(maxWidth: 420)
-        .background(LiquidGlassSurface(cornerRadius: 29, isElevated: true))
     }
 
     private func tabIndex(at x: CGFloat, slotWidth: CGFloat, count: Int) -> Int {
@@ -248,7 +292,7 @@ struct MiniPlayerBar: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: 420)
-        .background(LiquidGlassSurface(cornerRadius: 16, isElevated: true))
+        .zsGlassSurface(cornerRadius: 18, isCapsule: false, interactive: true, isElevated: true)
         .offset(x: dragX)
         .gesture(
             DragGesture(minimumDistance: 20)

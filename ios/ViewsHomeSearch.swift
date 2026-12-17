@@ -589,97 +589,51 @@ struct SearchView: View {
             }
 
             // Liquid Glass Search Field
-            HStack(spacing: 10) {
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(isFocused ? p.accentLight : p.textSecondary)
-                        .scaleEffect(isFocused ? 1.07 : 1.0)
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        searchFieldContent(p: p)
+                            .padding(.horizontal, 16)
+                            .frame(height: 48)
+                            .glassEffect(
+                                isFocused
+                                    ? .regular.tint(p.accent.opacity(0.16)).interactive()
+                                    : .regular.interactive(),
+                                in: Capsule(style: .continuous)
+                            )
+                            .glassEffectID("zsSearchBar", in: searchAnimNS)
 
-                    TextField("Que souhaitez-vous écouter ?", text: $query)
-                        .focused($isFocused)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(p.textPrimary)
-                        .tint(p.accentLight)
-                        .autocorrectionDisabled(true)
-                        .textInputAutocapitalization(.never)
-                        .submitLabel(.search)
-                        .onSubmit {
-                            Task { await executeSearch(query) }
-                        }
-                        .onChange(of: query) { newVal in
-                            handleQueryChange(newVal)
-                        }
-
-                    if !query.isEmpty {
-                        Button {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                                query = ""
-                                suggestions = []
-                                results = nil
-                                searchError = nil
-                                isFocused = true
+                        if isFocused || !query.isEmpty || results != nil {
+                            Button("Annuler") {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                    query = ""
+                                    suggestions = []
+                                    results = nil
+                                    searchError = nil
+                                    isFocused = false
+                                }
                             }
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 17))
-                                .foregroundColor(p.textMuted)
-                        }
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 48)
-                .background(
-                    barShape
-                        .fill(.ultraThinMaterial)
-                        .overlay(barShape.fill(p.accent.opacity(isFocused ? 0.14 : 0.06)))
-                        .overlay(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isFocused ? 0.18 : 0.11), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .clipShape(barShape)
-                        )
-                        .overlay(
-                            barShape.strokeBorder(
-                                LinearGradient(
-                                    colors: isFocused
-                                        ? [p.accentLight.opacity(0.85), p.violet.opacity(0.65)]
-                                        : [Color.white.opacity(0.28), p.edge],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: isFocused ? 1.35 : 0.9
-                            )
-                        )
-                )
-                .shadow(
-                    color: isFocused ? p.accent.opacity(0.26) : Color.black.opacity(0.18),
-                    radius: isFocused ? 14 : 6,
-                    y: 4
-                )
-
-                if isFocused || !query.isEmpty || results != nil {
-                    Button("Annuler") {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                            query = ""
-                            suggestions = []
-                            results = nil
-                            searchError = nil
-                            isFocused = false
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(p.textPrimary)
+                            .padding(.horizontal, 16)
+                            .frame(height: 48)
+                            .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
+                            .glassEffectID("zsSearchCancel", in: searchAnimNS)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(p.textPrimary)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
+                .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
+            } else {
+                legacySearchBar(p: p, barShape: barShape)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
-            .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
+            #else
+            legacySearchBar(p: p, barShape: barShape)
+            #endif
 
             ScrollView {
                 Group {
@@ -764,6 +718,106 @@ struct SearchView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func searchFieldContent(p: ZSPalette) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(isFocused ? p.accentLight : p.textSecondary)
+                .scaleEffect(isFocused ? 1.07 : 1.0)
+
+            TextField("Que souhaitez-vous écouter ?", text: $query)
+                .focused($isFocused)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(p.textPrimary)
+                .tint(p.accentLight)
+                .autocorrectionDisabled(true)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .onSubmit {
+                    Task { await executeSearch(query) }
+                }
+                .onChange(of: query) { newVal in
+                    handleQueryChange(newVal)
+                }
+
+            if !query.isEmpty {
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        query = ""
+                        suggestions = []
+                        results = nil
+                        searchError = nil
+                        isFocused = true
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundColor(p.textMuted)
+                }
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func legacySearchBar(p: ZSPalette, barShape: RoundedRectangle) -> some View {
+        HStack(spacing: 10) {
+            searchFieldContent(p: p)
+                .padding(.horizontal, 14)
+                .frame(height: 48)
+                .background(
+                    barShape
+                        .fill(.ultraThinMaterial)
+                        .overlay(barShape.fill(p.accent.opacity(isFocused ? 0.14 : 0.06)))
+                        .overlay(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isFocused ? 0.18 : 0.11), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .clipShape(barShape)
+                        )
+                        .overlay(
+                            barShape.strokeBorder(
+                                LinearGradient(
+                                    colors: isFocused
+                                        ? [p.accentLight.opacity(0.85), p.violet.opacity(0.65)]
+                                        : [Color.white.opacity(0.28), p.edge],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: isFocused ? 1.35 : 0.9
+                            )
+                        )
+                )
+                .shadow(
+                    color: isFocused ? p.accent.opacity(0.26) : Color.black.opacity(0.18),
+                    radius: isFocused ? 14 : 6,
+                    y: 4
+                )
+
+            if isFocused || !query.isEmpty || results != nil {
+                Button("Annuler") {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                        query = ""
+                        suggestions = []
+                        results = nil
+                        searchError = nil
+                        isFocused = false
+                    }
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(p.textPrimary)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
+        .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
     }
 
     private func handleQueryChange(_ val: String) {

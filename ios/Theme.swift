@@ -256,6 +256,38 @@ struct LiquidGlassSurface: View {
     }
 }
 
+extension View {
+    @ViewBuilder
+    func zsGlassSurface(
+        cornerRadius: CGFloat = 28,
+        isCapsule: Bool = false,
+        interactive: Bool = false,
+        tint: Color? = nil,
+        isElevated: Bool = true
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let base: Glass = {
+                if let tint {
+                    return interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
+                } else {
+                    return interactive ? .regular.interactive() : .regular
+                }
+            }()
+            if isCapsule {
+                self.glassEffect(base, in: Capsule(style: .continuous))
+            } else {
+                self.glassEffect(base, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
+        } else {
+            self.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated))
+        }
+        #else
+        self.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated))
+        #endif
+    }
+}
+
 struct PressScaleStyle: ButtonStyle {
     var scale: CGFloat = 0.96
     func makeBody(configuration: Configuration) -> some View {

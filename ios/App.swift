@@ -62,23 +62,46 @@ private struct FloatingDockOverlay: View {
             .allowsHitTesting(false)
 
             // Floating Mini Player + Instagram-style Liquid Glass Tab Bar
-            VStack(spacing: 8) {
-                if let toast = player.toastMessage {
-                    ToastBanner(text: toast)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 8) {
+                    floatingDockStack
                 }
-
-                if let cur = player.current {
-                    MiniPlayerBar(track: cur)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                FloatingLiquidTabBar()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 2)
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
+                .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
+            } else {
+                floatingDockStack
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 2)
+                    .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 2)
-            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
-            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
+            #else
+            floatingDockStack
+                .padding(.horizontal, 16)
+                .padding(.bottom, 2)
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
+                .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var floatingDockStack: some View {
+        VStack(spacing: 8) {
+            if let toast = player.toastMessage {
+                ToastBanner(text: toast)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let cur = player.current {
+                MiniPlayerBar(track: cur)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            FloatingLiquidTabBar()
         }
     }
 }
@@ -156,7 +179,7 @@ private struct ToastBanner: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(LiquidGlassSurface(cornerRadius: 14, isElevated: true))
+            .zsGlassSurface(cornerRadius: 16, isCapsule: true, interactive: false, isElevated: true)
     }
 }
 
