@@ -545,6 +545,8 @@ enum YouTube {
             let kbps = Int((Double(bitrate) / 1000.0).rounded())
             let sampleRate = Int((raw["audioSampleRate"] as? String) ?? "") ?? (raw["audioSampleRate"] as? Int) ?? 44100
             let length = Int64((raw["contentLength"] as? String) ?? "") ?? Int64(raw["contentLength"] as? Int ?? 0)
+            let durMs = Double((raw["approxDurationMs"] as? String) ?? "") ?? (raw["approxDurationMs"] as? Double)
+            let durSecs: Double? = (durMs ?? 0) > 1000 ? (durMs! / 1000.0) : nil
             return AudioFormat(
                 itag: itag,
                 url: url,
@@ -553,9 +555,17 @@ enum YouTube {
                 sampleRate: sampleRate,
                 contentLength: length,
                 isHLS: false,
-                userAgent: userAgent
+                userAgent: userAgent,
+                durationSeconds: durSecs
             )
         }
+
+        let videoDetails = json?["videoDetails"] as? [String: Any]
+        let lengthSecsRaw = Double((videoDetails?["lengthSeconds"] as? String) ?? "")
+            ?? (videoDetails?["lengthSeconds"] as? Double)
+            ?? (videoDetails?["lengthSeconds"] as? Int).map(Double.init)
+        let formatDur = formats.compactMap(\.durationSeconds).first(where: { $0 > 1 })
+        let streamDuration: Double? = formatDur ?? ((lengthSecsRaw ?? 0) > 0 ? lengthSecsRaw : nil)
 
         if formats.isEmpty, let hls = streaming?["hlsManifestUrl"] as? String, let hlsURL = URL(string: hls) {
             formats.append(AudioFormat(
@@ -566,7 +576,8 @@ enum YouTube {
                 sampleRate: 44100,
                 contentLength: 0,
                 isHLS: true,
-                userAgent: userAgent
+                userAgent: userAgent,
+                durationSeconds: streamDuration
             ))
         }
 
@@ -585,7 +596,12 @@ enum YouTube {
             return Date(timeIntervalSince1970: ts)
         }.min() ?? Date().addingTimeInterval(4 * 3600)
 
-        return (ResolvedStream(formats: formats, loudnessDb: loudnessDb, expiresAt: exp.addingTimeInterval(-600)), status, nil)
+        return (ResolvedStream(
+            formats: formats,
+            loudnessDb: loudnessDb,
+            expiresAt: exp.addingTimeInterval(-600),
+            durationSeconds: streamDuration
+        ), status, nil)
     }
 
     static func resolveAudio(_ videoId: String) async throws -> ResolvedStream {
@@ -769,6 +785,7 @@ enum YouTube {
                     title: text(r["title"]),
                     artist: a.artist,
                     artistId: a.artistId,
+                    artists: a.artists,
                     seconds: 0,
                     thumbnail: thumb
                 ))
@@ -914,11 +931,39 @@ enum YouTube {
         return names
     }
 
-    private static func artistOf(_ rs: [[String: Any]], fallback: String?) -> (artist: String, artistId: String?) {
-        let names = bylineArtists(rs)
-        let ids = rs.filter(isArtist).compactMap(browseId)
-        let artist = names.isEmpty ? (fallback?.isEmpty == false ? fallback! : "Inconnu") : names.joined(separator: ", ")
-        return (artist, ids.first)
+    private static func artistOf(_ rs: [[String: Any]], fallback: String?) -> (artist: String, artistId: String?, artists: [TrackArtist]) {
+        var linked: [TrackArtist] = []
+        var seen = Set<String>()
+
+        func appendUnique(_ name: String, browseId: String?) {
+            let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return }
+            let key = clean.lowercased()
+            if seen.insert(key).inserted {
+                linked.append(TrackArtist(name: clean, browseId: browseId))
+            }
+        }
+
+        for r in rs where isArtist(r) {
+            if let name = r["text"] as? String {
+                appendUnique(name, browseId: browseId(r))
+            }
+        }
+        for name in bylineArtists(rs) {
+            appendUnique(name, browseId: nil)
+        }
+        if linked.isEmpty, let fallback {
+            for name in ArtistParser.splitArtistNames(fallback) {
+                appendUnique(name, browseId: nil)
+            }
+            if linked.isEmpty {
+                appendUnique(fallback, browseId: nil)
+            }
+        }
+
+        let artist = linked.isEmpty ? "Inconnu" : linked.map(\.name).joined(separator: ", ")
+        let primaryId = linked.first(where: { $0.browseId?.isEmpty == false })?.browseId
+        return (artist, primaryId, linked)
     }
 
     private static func toCollection(_ it: [String: Any]) -> CollectionItem? {
@@ -977,6 +1022,7 @@ enum YouTube {
             title: title.isEmpty ? "Inconnu" : title,
             artist: a.artist,
             artistId: a.artistId ?? fallbackArtistId,
+            artists: a.artists.isEmpty ? nil : a.artists,
             album: (albumRun?["text"] as? String) ?? fallbackAlbum ?? "",
             albumId: browseId(albumRun) ?? fallbackAlbumId,
             seconds: parseDuration(durText),
@@ -996,6 +1042,7 @@ enum YouTube {
             title: text(v["title"]).isEmpty ? "Inconnu" : text(v["title"]),
             artist: a.artist,
             artistId: a.artistId,
+            artists: a.artists.isEmpty ? nil : a.artists,
             album: (albumRun?["text"] as? String) ?? "",
             albumId: browseId(albumRun),
             seconds: parseDuration(text(v["lengthText"])),

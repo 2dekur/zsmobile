@@ -331,4 +331,20 @@ precondition(decodedSearch[0].kind == .track && decodedSearch[0].track?.id == "t
 precondition(decodedSearch[1].kind == .collection && decodedSearch[1].collection?.id == "RDCLAK5uy_abc", "Collection search item mismatch")
 precondition(decodedSearch[2].kind == .query && decodedSearch[2].query == "Damso", "Query search item mismatch")
 
+// 9. Multi-artist parser checks
+precondition(ArtistParser.splitArtistNames("KARDO, 3robi, X WAVE") == ["KARDO", "3robi", "X WAVE"], "Comma split failed")
+precondition(ArtistParser.splitArtistNames("Gazo x Tiakola") == ["Gazo", "Tiakola"], "x split failed")
+precondition(ArtistParser.splitArtistNames("Tiakola feat. Hamza & SDM") == ["Tiakola", "Hamza", "SDM"], "feat/& split failed")
+let multiArtistTrack = Track(id: "m1", title: "Demo", artist: "KARDO, 3robi, X WAVE", artistId: "UC1")
+precondition(multiArtistTrack.resolvedArtists.map(\.name) == ["KARDO", "3robi", "X WAVE"], "resolvedArtists fallback failed")
+precondition(multiArtistTrack.resolvedArtists.first?.browseId == "UC1", "Primary artistId should stay attached to first artist")
+let structuredTrack = Track(
+    id: "m2",
+    title: "Structured",
+    artist: "Artist A, Artist B",
+    artistId: "UC_A",
+    artists: [TrackArtist(name: "Artist A", browseId: "UC_A"), TrackArtist(name: "Artist B", browseId: "UC_B")]
+)
+precondition(structuredTrack.resolvedArtists.count == 2 && structuredTrack.resolvedArtists[1].browseId == "UC_B", "Structured artists must preserve browseId")
+
 print("all iOS core checks ok")

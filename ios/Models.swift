@@ -31,11 +31,47 @@ enum CollectionKind: String, Codable, Hashable, Sendable {
     }
 }
 
+struct TrackArtist: Identifiable, Codable, Hashable, Sendable {
+    let name: String
+    let browseId: String?
+
+    var id: String {
+        if let browseId, !browseId.isEmpty { return browseId }
+        return "name:\(name.lowercased())"
+    }
+}
+
+enum ArtistParser {
+    static func splitArtistNames(_ raw: String) -> [String] {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return [] }
+        let separators = [
+            " featuring ", " feat. ", " feat ", " ft. ", " ft ",
+            " & ", " et ", " × ", " x ",
+        ]
+        for sep in separators {
+            s = s.replacingOccurrences(of: sep, with: ",", options: .caseInsensitive)
+        }
+        var out: [String] = []
+        var seen = Set<String>()
+        for part in s.components(separatedBy: ",") {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+}
+
 struct Track: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let title: String
     let artist: String
     let artistId: String?
+    let artists: [TrackArtist]?
     let album: String
     let albumId: String?
     let seconds: Int
@@ -46,6 +82,7 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         title: String,
         artist: String,
         artistId: String? = nil,
+        artists: [TrackArtist]? = nil,
         album: String = "",
         albumId: String? = nil,
         seconds: Int = 0,
@@ -55,10 +92,26 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         self.title = title
         self.artist = artist
         self.artistId = artistId
+        self.artists = artists
         self.album = album
         self.albumId = albumId
         self.seconds = seconds
         self.thumbnail = thumbnail
+    }
+
+    var resolvedArtists: [TrackArtist] {
+        if let artists, !artists.isEmpty {
+            return artists
+        }
+        let names = ArtistParser.splitArtistNames(artist)
+        if names.isEmpty {
+            let clean = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return [] }
+            return [TrackArtist(name: clean, browseId: artistId)]
+        }
+        return names.enumerated().map { idx, name in
+            TrackArtist(name: name, browseId: idx == 0 ? artistId : nil)
+        }
     }
 }
 
@@ -396,6 +449,7 @@ struct AudioFormat: Hashable, Sendable {
     let contentLength: Int64
     let isHLS: Bool
     let userAgent: String
+    let durationSeconds: Double?
 
     init(
         itag: Int,
@@ -405,7 +459,8 @@ struct AudioFormat: Hashable, Sendable {
         sampleRate: Int,
         contentLength: Int64,
         isHLS: Bool,
-        userAgent: String = ""
+        userAgent: String = "",
+        durationSeconds: Double? = nil
     ) {
         self.itag = itag
         self.url = url
@@ -415,6 +470,7 @@ struct AudioFormat: Hashable, Sendable {
         self.contentLength = contentLength
         self.isHLS = isHLS
         self.userAgent = userAgent
+        self.durationSeconds = durationSeconds
     }
 }
 
@@ -422,6 +478,19 @@ struct ResolvedStream: Hashable, Sendable {
     let formats: [AudioFormat]
     let loudnessDb: Double?
     let expiresAt: Date
+    let durationSeconds: Double?
+
+    init(
+        formats: [AudioFormat],
+        loudnessDb: Double?,
+        expiresAt: Date,
+        durationSeconds: Double? = nil
+    ) {
+        self.formats = formats
+        self.loudnessDb = loudnessDb
+        self.expiresAt = expiresAt
+        self.durationSeconds = durationSeconds
+    }
 }
 
 struct StreamMeta: Hashable, Sendable {

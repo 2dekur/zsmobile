@@ -94,10 +94,12 @@ final class PlayerEngine: ObservableObject {
     private var crossfadeDuration: Double = 0
     private var isCrossfading = false
     private var activeLoudnessDb: Double?
+    private var activeAuthoritativeDuration: Double?
     private var standbyTrack: Track?
     private var standbyIndex: Int?
     private var standbyStreamMeta: StreamMeta?
     private var standbyLoudnessDb: Double?
+    private var standbyAuthoritativeDuration: Double?
     private var lastSecondCounted: Int = -1
     private var listenedTrack: Track?
     private var listenedSeconds: Int = 0
@@ -342,6 +344,7 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         currentTime = resumeAt
         duration = Double(track.seconds)
+        activeAuthoritativeDuration = track.seconds > 0 ? Double(track.seconds) : nil
         lastSecondCounted = -1
         resumeAtOnFirstPlay = 0
         currentArtworkImage = nil
@@ -409,6 +412,13 @@ final class PlayerEngine: ObservableObject {
                 }
             }
 
+            let streamDur = format.durationSeconds ?? resolved.durationSeconds
+            let initialAuthDur = resolveDuration(trackSeconds: track.seconds, streamDuration: streamDur, assetDuration: nil)
+            activeAuthoritativeDuration = initialAuthDur > 0 ? initialAuthDur : nil
+            if initialAuthDur > 0 {
+                duration = initialAuthDur
+            }
+
             statusWatch = item.publisher(for: \.status)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self, weak item] status in
@@ -419,6 +429,25 @@ final class PlayerEngine: ObservableObject {
                             self.seek(to: resumeAt)
                         }
                         self.updateLockScreen()
+                        Task { [weak self, weak item] in
+                            guard let self, let item else { return }
+                            let rawTime = try? await item.asset.load(.duration)
+                            let assetSecs = rawTime.map(CMTimeGetSeconds)
+                            guard self.current?.id == track.id, self.activePlayer.currentItem === item else { return }
+                            let finalDur = self.resolveDuration(
+                                trackSeconds: track.seconds,
+                                streamDuration: streamDur,
+                                assetDuration: assetSecs
+                            )
+                            if finalDur > 0 {
+                                self.activeAuthoritativeDuration = finalDur
+                                self.duration = finalDur
+                                if let ad = assetSecs, ad.isFinite, ad > finalDur + 4.0 {
+                                    item.forwardPlaybackEndTime = CMTime(seconds: finalDur + 0.5, preferredTimescale: 1000)
+                                }
+                                self.updateLockScreen()
+                            }
+                        }
                     } else if status == .failed {
                         if !isRetry {
                             self.streamCache.removeValue(forKey: track.id)
@@ -810,11 +839,33 @@ final class PlayerEngine: ObservableObject {
         return nil
     }
 
+    private func resolveDuration(trackSeconds: Int, streamDuration: Double?, assetDuration: Double?) -> Double {
+        let validStream = (streamDuration ?? 0).isFinite && (streamDuration ?? 0) > 0 ? streamDuration! : 0
+        let validTrack = trackSeconds > 0 ? Double(trackSeconds) : 0
+        let bestKnown = validStream > 0 ? validStream : validTrack
+        let validAsset = (assetDuration ?? 0).isFinite && (assetDuration ?? 0) > 0 ? assetDuration! : 0
+        if bestKnown > 0 {
+            if validAsset > 0 && abs(validAsset - bestKnown) <= 3.0 {
+                return validAsset
+            }
+            return bestKnown
+        }
+        return validAsset
+    }
+
     private func tickTime(_ seconds: Double) {
         guard seconds.isFinite && seconds >= 0 else { return }
         currentTime = seconds
         if let itemDur = activePlayer.currentItem?.duration.seconds, itemDur.isFinite, itemDur > 0 {
-            duration = itemDur
+            if let auth = activeAuthoritativeDuration, auth > 0 {
+                if abs(itemDur - auth) <= 2.5 {
+                    duration = itemDur
+                } else {
+                    duration = auth
+                }
+            } else {
+                duration = itemDur
+            }
         }
         if isPlaying {
             let whole = Int(seconds)
@@ -861,6 +912,7 @@ final class PlayerEngine: ObservableObject {
         standbyIndex = nil
         standbyStreamMeta = nil
         standbyLoudnessDb = nil
+        standbyAuthoritativeDuration = nil
         isCrossfading = false
         activePlayer.volume = targetGain(for: activeLoudnessDb)
     }
@@ -898,6 +950,9 @@ final class PlayerEngine: ObservableObject {
                         await self?.dsp.attach(to: item, asset: asset)
                     }
                 }
+                let nextStreamDur = format.durationSeconds ?? resolved.durationSeconds
+                let nextAuthDur = self.resolveDuration(trackSeconds: nextTrack.seconds, streamDuration: nextStreamDur, assetDuration: nil)
+                self.standbyAuthoritativeDuration = nextAuthDur > 0 ? nextAuthDur : nil
                 self.standbyLoudnessDb = resolved.loudnessDb
                 self.standbyStreamMeta = StreamMeta(
                     requestedQuality: requested,
@@ -999,16 +1054,8 @@ final class PlayerEngine: ObservableObject {
             Task { @MainActor in self?.tickTime(time.seconds) }
         }
 
-        for note in [
-            UIApplication.willResignActiveNotification,
-            UIApplication.didEnterBackgroundNotification,
-        ] {
-            NotificationCenter.default.addObserver(forName: note, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.saveSession() }
-            }
-        }
-
         activeLoudnessDb = standbyLoudnessDb
+        activeAuthoritativeDuration = standbyAuthoritativeDuration
         activePlayer.volume = targetGain(for: activeLoudnessDb)
         activePlayer.rate = Float(library.playbackSpeed)
 
@@ -1019,7 +1066,7 @@ final class PlayerEngine: ObservableObject {
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
         currentTime = max(0, activePlayer.currentTime().seconds.isFinite ? activePlayer.currentTime().seconds : 0)
-        duration = Double(nextTrack.seconds)
+        duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = Int(currentTime)
         currentArtworkImage = nil
         session.playedIds.insert(nextTrack.id)
@@ -1032,6 +1079,7 @@ final class PlayerEngine: ObservableObject {
         standbyIndex = nil
         standbyStreamMeta = nil
         standbyLoudnessDb = nil
+        standbyAuthoritativeDuration = nil
         standbyStatusWatch = nil
 
         library.recordTrackPlay(nextTrack)

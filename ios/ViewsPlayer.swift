@@ -217,20 +217,33 @@ struct MiniPlayerBar: View {
 
         ZStack(alignment: .top) {
             HStack(spacing: 11) {
-                Button {
-                    Haptics.light()
-                    nav.fullPlayerPresented = true
-                } label: {
-                    HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.light()
+                        nav.fullPlayerPresented = true
+                    } label: {
                         CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 140), cornerRadius: 8)
                             .id(track.id)
                             .frame(width: 42, height: 42)
+                    }
+                    .buttonStyle(.plain)
 
-                        VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button {
+                            Haptics.light()
+                            nav.fullPlayerPresented = true
+                        } label: {
                             Text(track.title)
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundColor(p.textPrimary)
                                 .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            nav.openArtists(for: track)
+                        } label: {
                             HStack(spacing: 4) {
                                 Text(track.artist)
                                     .font(.system(size: 12))
@@ -243,12 +256,13 @@ struct MiniPlayerBar: View {
                                         .lineLimit(1)
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .buttonStyle(.plain)
                     }
-                    .contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
+                .contentShape(Rectangle())
                 .frame(maxWidth: .infinity)
 
                 Button {
@@ -411,21 +425,22 @@ struct FullPlayerView: View {
                                         .foregroundColor(p.textPrimary)
                                         .lineLimit(1)
 
-                                    if let artistId = track.artistId, !artistId.isEmpty {
-                                        Button {
-                                            nav.openArtist(id: artistId, name: track.artist)
-                                        } label: {
+                                    Button {
+                                        nav.openArtists(for: track)
+                                    } label: {
+                                        HStack(spacing: 4) {
                                             Text(track.artist)
                                                 .font(.system(size: 16, weight: .medium))
                                                 .foregroundColor(p.textSecondary)
                                                 .lineLimit(1)
+                                            if track.resolvedArtists.count > 1 {
+                                                Image(systemName: "chevron.right")
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .foregroundColor(p.textMuted)
+                                            }
                                         }
-                                    } else {
-                                        Text(track.artist)
-                                            .font(.system(size: 16, weight: .medium))
-                                            .foregroundColor(p.textSecondary)
-                                            .lineLimit(1)
                                     }
+                                    .buttonStyle(.plain)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1207,6 +1222,8 @@ struct SheetPresenter: View {
             TrackActionSheet(track: track, playlistId: plId)
         case .playlistPicker(let track):
             PlaylistPickerSheet(track: track)
+        case .artistPicker(let track):
+            ArtistPickerSheet(track: track)
         case .queue:
             QueueSheetView()
         case .sleepTimer:

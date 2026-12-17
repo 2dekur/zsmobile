@@ -52,6 +52,7 @@ enum NavigationRoute: Hashable {
 enum ActiveSheet: Identifiable {
     case trackMenu(Track, playlistId: String?)
     case playlistPicker(Track)
+    case artistPicker(Track)
     case queue
     case sleepTimer
     case wrapped
@@ -61,6 +62,7 @@ enum ActiveSheet: Identifiable {
         switch self {
         case .trackMenu(let t, let pl): return "menu-\(t.id)-\(pl ?? "")"
         case .playlistPicker(let t): return "pick-\(t.id)"
+        case .artistPicker(let t): return "artists-\(t.id)"
         case .queue: return "queue"
         case .sleepTimer: return "sleep"
         case .wrapped: return "wrapped"
@@ -114,6 +116,16 @@ final class NavigationCoordinator: ObservableObject {
         fullPlayerPresented = false
         activeSheet = nil
         push(.artist(id: id, name: name))
+    }
+
+    func openArtists(for track: Track) {
+        let list = track.resolvedArtists
+        if list.count == 1, let only = list.first, let bid = only.browseId, !bid.isEmpty {
+            openArtist(id: bid, name: only.name)
+        } else {
+            Haptics.light()
+            activeSheet = .artistPicker(track)
+        }
     }
 
     func openAlbum(id: String, title: String) {
@@ -228,6 +240,17 @@ struct TrackRowView: View {
                 Task { await player.startRadio(for: track) }
             } label: {
                 Label("Radio du titre", systemImage: "dot.radiowaves.left.and.right")
+            }
+            if !track.resolvedArtists.isEmpty {
+                let multi = track.resolvedArtists.count > 1
+                Button { nav.openArtists(for: track) } label: {
+                    Label(multi ? "Voir les artistes" : "Voir l'artiste", systemImage: multi ? "person.2.circle" : "person.circle")
+                }
+            }
+            if let albumId = track.albumId, !albumId.isEmpty {
+                Button { nav.openAlbum(id: albumId, title: track.album) } label: {
+                    Label("Voir l'album", systemImage: "opticaldisc")
+                }
             }
         }
     }
@@ -1263,9 +1286,14 @@ struct TrackActionSheet: View {
                             Task { await player.startRadio(for: track) }
                         }
 
-                        if let artistId = track.artistId, !artistId.isEmpty {
-                            sheetAction(icon: "person.circle", tint: p.textMuted, label: "Voir l'artiste") {
-                                nav.openArtist(id: artistId, name: track.artist)
+                        if !track.resolvedArtists.isEmpty {
+                            let multi = track.resolvedArtists.count > 1
+                            sheetAction(
+                                icon: multi ? "person.2.circle" : "person.circle",
+                                tint: p.textMuted,
+                                label: multi ? "Voir les artistes" : "Voir l'artiste"
+                            ) {
+                                nav.openArtists(for: track)
                             }
                         }
 
@@ -1323,6 +1351,210 @@ struct TrackActionSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle(scale: 0.985))
+    }
+}
+
+struct ArtistPickerSheet: View {
+    let track: Track
+
+    @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var nav: NavigationCoordinator
+
+    @State private var resolvedThumbs: [String: String] = [:]
+    @State private var resolvedBrowseIds: [String: String] = [:]
+    @State private var resolvingKey: String? = nil
+
+    private var artists: [TrackArtist] { track.resolvedArtists }
+    private var albumIdValue: String? {
+        if let aid = track.albumId, !aid.isEmpty { return aid }
+        return nil
+    }
+
+    var body: some View {
+        let p = theme.palette
+        ZStack {
+            p.surface.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 12) {
+                        CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 160), cornerRadius: 8)
+                            .frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(p.textPrimary)
+                                .lineLimit(1)
+                            Text(artists.count > 1 ? "Artistes (\(artists.count))" : "Artiste")
+                                .font(.system(size: 13))
+                                .foregroundColor(p.accentLight)
+                        }
+                        Spacer()
+                    }
+                    .padding(18)
+
+                    Divider().background(p.edge)
+
+                    VStack(spacing: 4) {
+                        ForEach(artists) { artist in
+                            let key = artist.id
+                            let bid = (artist.browseId?.isEmpty == false ? artist.browseId : nil) ?? resolvedBrowseIds[key]
+                            let thumb = resolvedThumbs[key] ?? ""
+
+                            HStack(spacing: 12) {
+                                Button {
+                                    Task { await openArtistRow(artist: artist, existingId: bid) }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        CachedAsyncImage(urlString: sizedThumb(thumb, px: 160), cornerRadius: 24, isCircle: true)
+                                            .frame(width: 48, height: 48)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(artist.name)
+                                                .font(.system(size: 16, weight: .semibold))
+                                                .foregroundColor(p.textPrimary)
+                                                .lineLimit(1)
+                                            Text("Artiste")
+                                                .font(.system(size: 13))
+                                                .foregroundColor(p.textMuted)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressScaleStyle(scale: 0.985))
+
+                                if resolvingKey == key {
+                                    ProgressView()
+                                        .tint(p.accentLight)
+                                        .frame(width: 36)
+                                } else if let bid {
+                                    let followed = library.isSaved(bid)
+                                    Button {
+                                        let item = CollectionItem(id: bid, kind: .artist, title: artist.name, subtitle: "Artiste", thumbnail: thumb)
+                                        let saved = library.toggleSave(item)
+                                        player.showToast(saved ? "Abonné à \(artist.name)" : "Désabonné de \(artist.name)")
+                                    } label: {
+                                        Text(followed ? "Suivi" : "Suivre")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundColor(followed ? p.accentLight : p.textPrimary)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 30)
+                                            .background(followed ? p.accent.opacity(0.22) : p.cardFillStrong)
+                                            .clipShape(Capsule())
+                                            .overlay(Capsule().strokeBorder(followed ? p.accentLight.opacity(0.45) : p.edge, lineWidth: 0.8))
+                                    }
+                                    .buttonStyle(PressScaleStyle(scale: 0.94))
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(p.textMuted)
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                        }
+                    }
+                    .padding(.vertical, 8)
+
+                    if albumIdValue != nil || !track.album.isEmpty {
+                        Divider().background(p.edge)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Single / Album")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(p.textMuted)
+                                .textCase(.uppercase)
+                                .padding(.horizontal, 18)
+                                .padding(.top, 12)
+
+                            Button {
+                                if let aid = albumIdValue {
+                                    Haptics.light()
+                                    nav.openAlbum(id: aid, title: track.album.isEmpty ? track.title : track.album)
+                                } else {
+                                    player.showToast("Album indisponible pour ce titre")
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 160), cornerRadius: 8)
+                                        .frame(width: 48, height: 48)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(track.album.isEmpty ? track.title : track.album)
+                                            .font(.system(size: 15.5, weight: .semibold))
+                                            .foregroundColor(p.textPrimary)
+                                            .lineLimit(1)
+                                        Text(track.album.isEmpty ? "Single" : "Album")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(p.textMuted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressScaleStyle(scale: 0.985))
+                        }
+                        .padding(.bottom, 12)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .task(id: track.id) {
+            await preloadArtistMetadata()
+        }
+    }
+
+    private func preloadArtistMetadata() async {
+        await withTaskGroup(of: (String, String?, String?).self) { group in
+            for artist in artists {
+                let key = artist.id
+                let knownId = (artist.browseId?.isEmpty == false) ? artist.browseId : nil
+                group.addTask {
+                    if let bid = knownId, let page = try? await YouTube.artist(id: bid) {
+                        return (key, bid, page.thumbnail)
+                    }
+                    if let res = try? await YouTube.searchAll(artist.name) {
+                        let match = res.artists.first { $0.title.caseInsensitiveCompare(artist.name) == .orderedSame }
+                            ?? res.artists.first
+                        if let col = match {
+                            return (key, col.id, col.thumbnail)
+                        }
+                    }
+                    return (key, knownId, nil)
+                }
+            }
+            for await (key, bid, thumb) in group {
+                if let bid, !bid.isEmpty { resolvedBrowseIds[key] = bid }
+                if let thumb, !thumb.isEmpty { resolvedThumbs[key] = thumb }
+            }
+        }
+    }
+
+    private func openArtistRow(artist: TrackArtist, existingId: String?) async {
+        if let bid = existingId, !bid.isEmpty {
+            Haptics.light()
+            nav.openArtist(id: bid, name: artist.name)
+            return
+        }
+        let key = artist.id
+        resolvingKey = key
+        defer { if resolvingKey == key { resolvingKey = nil } }
+        if let res = try? await YouTube.searchAll(artist.name) {
+            let match = res.artists.first { $0.title.caseInsensitiveCompare(artist.name) == .orderedSame }
+                ?? res.artists.first
+            if let col = match {
+                Haptics.light()
+                nav.openArtist(id: col.id, name: col.title)
+                return
+            }
+        }
+        player.showToast("Page artiste indisponible")
     }
 }
 
