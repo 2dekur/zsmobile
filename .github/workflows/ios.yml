@@ -1,0 +1,162 @@
+# Builds Zsound.ipa (AltStore / Sideloadly), publishes a GitHub Release,
+# and updates source.json so iOS users receive updates automatically in AltStore.
+name: iOS app
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'source.json'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check parsers & audio logic
+        run: swiftc ios/Models.swift ios/ZSAlgorithm.swift ios/YouTube.swift ios/Lyrics.swift ios/check/main.swift -o parser-check && ./parser-check
+
+      - name: Build the app
+        id: build
+        run: |
+          read -r VERSION BUILD <<< "$(python3 - <<'PY'
+          import json, plistlib
+
+          with open("ios/Info.plist", "rb") as f:
+              plist = plistlib.load(f)
+          plist_ver = str(plist.get("CFBundleShortVersionString", "0.0.1"))
+          plist_build = int(str(plist.get("CFBundleVersion", "1")))
+
+          with open("source.json", "r", encoding="utf-8") as f:
+              src = json.load(f)
+          versions = src.get("apps", [{}])[0].get("versions", [])
+
+          def parse_ver(v):
+              parts = [int(x) for x in str(v).split(".")]
+              while len(parts) < 3:
+                  parts.append(0)
+              return tuple(parts[:3])
+
+          if not versions:
+              ver = plist_ver
+              build = plist_build
+          else:
+              latest = versions[0]
+              latest_ver = str(latest.get("version", "0.0.1"))
+              latest_build = int(str(latest.get("buildVersion", "1")))
+              if parse_ver(plist_ver) > parse_ver(latest_ver):
+                  ver = plist_ver
+                  build = max(plist_build, latest_build + 1)
+              else:
+                  maj, mino, pat = parse_ver(latest_ver)
+                  ver = f"{maj}.{mino}.{pat + 1}"
+                  build = max(plist_build, latest_build) + 1
+
+          print(f"{ver} {build}")
+          PY
+          )"
+          TAG="v${VERSION}"
+          TODAY="$(date -u +%Y-%m-%d)"
+          NOTES="$(git log -1 --pretty=%s)"
+
+          mkdir -p Payload/Zsound.app
+          sips -z 120 120 icon-512.png --out Payload/Zsound.app/AppIcon60x60@2x.png >/dev/null
+          sips -z 180 180 icon-512.png --out Payload/Zsound.app/AppIcon60x60@3x.png >/dev/null
+          sips -z 152 152 icon-512.png --out Payload/Zsound.app/AppIcon76x76@2x.png >/dev/null
+
+          xcrun -sdk iphoneos swiftc -target arm64-apple-ios16.0 -parse-as-library -O ios/*.swift -o Payload/Zsound.app/Zsound
+
+          cp ios/Info.plist Payload/Zsound.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" Payload/Zsound.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" Payload/Zsound.app/Info.plist
+
+          codesign --force --sign - Payload/Zsound.app
+          zip -qr Zsound.ipa Payload
+
+          SIZE="$(stat -f%z Zsound.ipa)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "date=${TODAY}" >> "$GITHUB_OUTPUT"
+          echo "size=${SIZE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<EOF"
+            echo "${NOTES}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zsound-ipa
+          path: Zsound.ipa
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build.outputs.tag }}
+          name: Zsound iOS ${{ steps.build.outputs.version }}
+          body: ${{ steps.build.outputs.notes }}
+          files: Zsound.ipa
+          make_latest: true
+          prerelease: false
+
+      - name: Update & push source.json
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          BUILD: ${{ steps.build.outputs.build }}
+          TAG: ${{ steps.build.outputs.tag }}
+          DATE: ${{ steps.build.outputs.date }}
+          SIZE: ${{ steps.build.outputs.size }}
+          NOTES: ${{ steps.build.outputs.notes }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          with open("source.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          entry = {
+              "version": version,
+              "buildVersion": os.environ["BUILD"],
+              "date": os.environ["DATE"],
+              "localizedDescription": os.environ["NOTES"],
+              "downloadURL": f"https://github.com/2dekur/zsmobile/releases/download/{tag}/Zsound.ipa",
+              "size": int(os.environ["SIZE"]),
+              "minOSVersion": "16.0",
+          }
+
+          data["sourceURL"] = "https://raw.githubusercontent.com/2dekur/zsmobile/main/source.json"
+          app = data["apps"][0]
+          existing = [v for v in app.get("versions", []) if v.get("version") != version]
+          app["versions"] = ([entry] + existing)[:15]
+          app["version"] = version
+          app["versionDate"] = os.environ["DATE"]
+          app["versionDescription"] = os.environ["NOTES"]
+          app["downloadURL"] = entry["downloadURL"]
+          app["size"] = entry["size"]
+          app.setdefault("screenshotURLs", [])
+          app.setdefault("permissions", [])
+
+          with open("source.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" ios/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" ios/Info.plist
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source.json ios/Info.plist
+          git commit -m "chore(ios): release v${VERSION} in source.json [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

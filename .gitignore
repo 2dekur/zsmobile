@@ -1,0 +1,5 @@
+Payload/
+*.ipa
+parser-check
+.DS_Store
+release/
