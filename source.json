@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.3",
+          "buildVersion": "3",
+          "date": "2026-12-17",
+          "localizedDescription": "Fondu enchaîné (crossfade fluide façon Spotify), persistance renforcée des réglages/likes/playlists lors des mises à jour, identité visuelle ZS sur les playlists éditoriales, barre d'onglets Liquid Glass plus fluide, et recherche récente interactive avec animations.",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.3/Zsound.ipa",
+          "size": 1552633,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.2",
           "buildVersion": "2",
           "date": "2026-12-17",
@@ -46,11 +55,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.2",
+      "version": "0.0.3",
       "versionDate": "2026-12-17",
-      "versionDescription": "Égaliseur 6 bandes temps réel + Bass Boost + 9 presets, lecture en fondu (Crossfade 0–12 s), vitesse de lecture, audio mono, économiseur de données, partage natif, gestion avancée de la file d'attente, écran allumé sur les paroles et sauvegarde JSON.",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
-      "size": 1444203
+      "versionDescription": "Fondu enchaîné (crossfade fluide façon Spotify), persistance renforcée des réglages/likes/playlists lors des mises à jour, identité visuelle ZS sur les playlists éditoriales, barre d'onglets Liquid Glass plus fluide, et recherche récente interactive avec animations.",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.3/Zsound.ipa",
+      "size": 1552633
     }
   ],
   "news": []
