@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.5",
+          "buildVersion": "5",
+          "date": "2026-12-17",
+          "localizedDescription": "Optimisation visuelle et fluidité 60/120 Hz pixel par pixel, moteur de recommandation local persistant (likes +3, écoutes +2, skips -2, mix 60/40 sans répétition), carrousels d'accueil dynamiques (Reprendre, Mix artistes, Basé sur tes écoutes), mini-lecteur ouvrant uniquement le plein écran (sélecteur multi-artistes dans le plein écran), et Liquid Glass natif iOS 26+.",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.5/Zsound.ipa",
+          "size": 1644191,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.4",
           "buildVersion": "4",
           "date": "2026-12-17",
@@ -64,11 +73,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.4",
+      "version": "0.0.5",
       "versionDate": "2026-12-17",
-      "versionDescription": "Vraie durée des morceaux et crossfade calibré sur la fin réelle, sélecteur multi-artistes façon Spotify avec album cliquable, cartes et sections éditoriales 100 % ZS sans texte doublé, ouverture auto du clavier sur Recherche, et Liquid Glass natif iOS 26+.",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.4/Zsound.ipa",
-      "size": 1609635
+      "versionDescription": "Optimisation visuelle et fluidité 60/120 Hz pixel par pixel, moteur de recommandation local persistant (likes +3, écoutes +2, skips -2, mix 60/40 sans répétition), carrousels d'accueil dynamiques (Reprendre, Mix artistes, Basé sur tes écoutes), mini-lecteur ouvrant uniquement le plein écran (sélecteur multi-artistes dans le plein écran), et Liquid Glass natif iOS 26+.",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.5/Zsound.ipa",
+      "size": 1644191
     }
   ],
   "news": []
