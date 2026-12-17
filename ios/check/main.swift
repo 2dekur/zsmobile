@@ -463,4 +463,17 @@ precondition(PlaylistLinkImporter.detectProviderAndId("https://open.spotify.com/
 precondition(PlaylistLinkImporter.detectProviderAndId("https://www.deezer.com/fr/playlist/908622995")?.provider == .deezer, "Deezer link detection failed")
 precondition(PlaylistLinkImporter.detectProviderAndId("https://music.apple.com/fr/playlist/hits/pl.12345")?.provider == .appleMusic, "Apple Music link detection failed")
 
+// 14. Feature extraction, clean collection subtitles & radar freshness rules (v0.0.10.1)
+precondition(ArtistParser.extractFeaturedArtists(fromTitle: "Hans Kazan 2.0 (avec Leto et La Mano 1.9)") == ["Leto", "La Mano 1.9"], "extractFeaturedArtists failed")
+let featHans = Track(id: "hk1", title: "Hans Kazan 2.0 (avec Leto et La Mano 1.9)", artist: "Dopebwoy", artistId: "UCdope", seconds: 195)
+precondition(featHans.resolvedArtists.map(\.name) == ["Dopebwoy", "Leto", "La Mano 1.9"], "Track resolvedArtists title feats failed: \(featHans.resolvedArtists.map(\.name))")
+let colSingle26 = CollectionItem(id: "MPREs1", kind: .album, title: "Hans Kazan 2.0", subtitle: "Single · 2026")
+precondition(colSingle26.displaySubtitle == "Single · 2026", "displaySubtitle should not duplicate Album · Single: \(colSingle26.displaySubtitle)")
+precondition(DiscographyHelper.releaseTypeLabel(for: colSingle26) == "Single", "releaseTypeLabel failed")
+precondition(DiscographyHelper.relativeDateLabel(from: Date(), year: 2026) == "Aujourd'hui", "relativeDateLabel today failed")
+let old2022Date = Calendar.current.date(byAdding: .year, value: -4, to: Date())!
+precondition(!DiscographyHelper.isWithinFreshnessWindow(date: old2022Date, year: 2022, maxDays: 30), "2022 release must fail freshness filter")
+precondition(!DiscographyHelper.isWithinFreshnessWindow(date: nil, year: 2022, maxDays: 30), "Undated 2022 release must fail freshness filter")
+precondition(DiscographyHelper.isWithinFreshnessWindow(date: Date(), year: curYr, maxDays: 30), "Today release must pass freshness filter")
+
 print("all iOS core checks ok")

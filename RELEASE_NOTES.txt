@@ -1,1 +1,5 @@
-Zsound v0.0.10 : pages artistes complètes (bannière OLED, dernière sortie NOUVEAU, filtres Albums/Singles/Feats, vue chronologique par année, crédits cliquables et Mix Artiste), Radar des sorties du vendredi (avec notification locale optionnelle), recherche instantanée 150 ms (Meilleur résultat avec Play direct, filtre Feats, suppression au swipe), et importation/exportation complète de playlists (liens Spotify/Apple Music/Deezer + fichiers CSV/M3U/JSON).
+- Radar des sorties corrigé : tri chronologique strict par date décroissante, fenêtre fraîcheur 30 jours sans vieux albums, type unique (Single / EP / Album) + date relative, vrais feats inclus et pull-to-refresh réel sans cache
+- Actions rapides dans le Radar : bouton Play direct et menu « ... » discret à la place de la silhouette
+- Page Single / Album façon Spotify (thème OLED Zsound) : dégradé ambiant extrait de la couleur dominante de la pochette vers #000000, titres et métadonnées alignés à gauche, mini-avatars empilés + artistes en feat cliquables et badge « Aujourd'hui · Dernière sortie »
+- Lecteur plein écran : défilement du titre long contenu proprement dans l'écran sans débordement latéral des boutons
+- Lisibilité & optimisation : fond flouté du mini-lecteur et de la barre d'onglets plus opaque, cache couleur dominante avec nettoyage mémoire et économie batterie

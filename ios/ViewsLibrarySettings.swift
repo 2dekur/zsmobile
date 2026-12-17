@@ -431,7 +431,10 @@ struct SettingsView: View {
 #endif
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
+        if let display = Bundle.main.infoDictionary?["ZsoundDisplayVersion"] as? String, !display.isEmpty {
+            return display
+        }
+        return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
     }
 
     private var appBuild: String {

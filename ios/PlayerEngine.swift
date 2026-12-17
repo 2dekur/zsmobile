@@ -262,6 +262,7 @@ final class PlayerEngine: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             ImageLoader.memoryCache.removeAllObjects()
+            DominantColorCache.clear()
             Task { @MainActor in self?.clearStreamCache() }
         }
     }

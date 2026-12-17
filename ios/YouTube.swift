@@ -358,8 +358,8 @@ enum YouTube {
         return page
     }
 
-    static func artist(id: String) async throws -> ArtistPage {
-        if let hit = await responseCache.getArtist(id) { return hit }
+    static func artist(id: String, forceRefresh: Bool = false) async throws -> ArtistPage {
+        if !forceRefresh, let hit = await responseCache.getArtist(id) { return hit }
         let json = try await browse(browseId: id)
         let header = json["header"] as? [String: Any]
         let head = (header?["musicImmersiveHeaderRenderer"] as? [String: Any])

@@ -27,7 +27,7 @@ struct FloatingLiquidTabBar: View {
                 tabBarContent(p: p, tabs: tabs, nativeGlass: true)
                     .frame(height: barHeight)
                     .frame(maxWidth: 420)
-                    .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
+                    .glassEffect(.regular.tint(Color.black.opacity(p.isOLED ? 0.68 : 0.56)).interactive(), in: Capsule(style: .continuous))
                     .scaleEffect(isDragging ? 1.018 : 1.0)
                     .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
             }
@@ -298,7 +298,7 @@ struct MiniPlayerBar: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: 420)
-        .zsGlassSurface(cornerRadius: 18, isCapsule: false, interactive: true, isElevated: true)
+        .zsGlassSurface(cornerRadius: 18, isCapsule: false, interactive: true, tint: Color.black.opacity(p.isOLED ? 0.72 : 0.60), isElevated: true)
         .offset(x: dragX)
         .gesture(
             DragGesture(minimumDistance: 20)
@@ -413,7 +413,7 @@ struct FullPlayerView: View {
 
                         // Metadata + Like + Audio Quality Pill
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .center, spacing: 12) {
+                            HStack(alignment: .center, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     MarqueeText(
                                         text: track.title,
@@ -427,7 +427,10 @@ struct FullPlayerView: View {
                                         nav.openArtists(for: track)
                                     } label: {
                                         HStack(spacing: 4) {
-                                            Text(track.artist)
+                                            let artistDisplay = track.resolvedArtists.isEmpty
+                                                ? track.artist
+                                                : track.resolvedArtists.map(\.name).joined(separator: " • ")
+                                            Text(artistDisplay)
                                                 .font(.system(size: 16, weight: .medium))
                                                 .foregroundColor(p.textSecondary)
                                                 .lineLimit(1)
@@ -440,21 +443,25 @@ struct FullPlayerView: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                .clipped()
 
-                                OfflineDownloadButton(track: track, compact: false, circleSize: 40)
+                                HStack(spacing: 4) {
+                                    OfflineDownloadButton(track: track, compact: false, circleSize: 40)
 
-                                Button {
-                                    let liked = library.toggleLike(track)
-                                    if liked { player.notifyLiked(track) }
-                                    player.showToast(liked ? "Ajouté aux titres likés" : "Retiré des titres likés")
-                                } label: {
-                                    Image(systemName: library.isLiked(track.id) ? "heart.fill" : "heart")
-                                        .font(.system(size: 24))
-                                        .foregroundColor(library.isLiked(track.id) ? p.accentLight : p.textSecondary)
-                                        .frame(width: 44, height: 44)
+                                    Button {
+                                        let liked = library.toggleLike(track)
+                                        if liked { player.notifyLiked(track) }
+                                        player.showToast(liked ? "Ajouté aux titres likés" : "Retiré des titres likés")
+                                    } label: {
+                                        Image(systemName: library.isLiked(track.id) ? "heart.fill" : "heart")
+                                            .font(.system(size: 24))
+                                            .foregroundColor(library.isLiked(track.id) ? p.accentLight : p.textSecondary)
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(PressScaleStyle(scale: 0.85))
                                 }
-                                .buttonStyle(PressScaleStyle(scale: 0.85))
+                                .fixedSize()
                             }
 
                             HStack(spacing: 8) {

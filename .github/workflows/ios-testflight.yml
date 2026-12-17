@@ -116,18 +116,20 @@ jobs:
           JSON
           sips -z 1024 1024 icon-512.png --out build/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png >/dev/null
 
-          VERSION="$INPUT_VERSION"
-          if [ -z "$VERSION" ]; then
-            VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("ios/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          RAW_VERSION="$INPUT_VERSION"
+          if [ -z "$RAW_VERSION" ]; then
+            RAW_VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("ios/Info.plist", "rb"))["CFBundleShortVersionString"])')"
           fi
+          VERSION="$(echo "${RAW_VERSION}" | awk -F. '{if (NF>3) printf "%s.%s.%s", $1,$2,$3; else print $0}')"
           BUILD="$INPUT_BUILD"
           if [ -z "$BUILD" ]; then
             BUILD="$RUN_NUM"
           fi
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "display_version=${RAW_VERSION}" >> "$GITHUB_OUTPUT"
           echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
-          echo "Build Zsound v${VERSION} (${BUILD})"
+          echo "Build Zsound v${RAW_VERSION} (TestFlight CFBundleShortVersionString=${VERSION}, build=${BUILD})"
 
           xcodegen generate --spec project.yml
 

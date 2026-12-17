@@ -44,12 +44,17 @@ struct TrackArtist: Identifiable, Codable, Hashable, Sendable {
 }
 
 enum ArtistParser {
+    private static let featClauseRegex = try? NSRegularExpression(
+        pattern: "(?:\\(|\\[)?\\b(?:avec|with|featuring|feat\\.?|ft\\.?)\\s+([^\\)\\]]+)(?:\\)|\\])?",
+        options: [.caseInsensitive]
+    )
+
     static func splitArtistNames(_ raw: String) -> [String] {
         let trimmedInput = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedInput.isEmpty else { return [] }
         let ciSeparators = [
             " featuring ", " feat. ", " feat ", " ft. ", " ft ",
-            " & ", " et ",
+            " avec ", " with ", " & ", " et ",
         ]
         var out: [String] = []
         var seen = Set<String>()
@@ -61,6 +66,9 @@ enum ArtistParser {
             }
             seg = seg.replacingOccurrences(of: " × ", with: ",")
             seg = seg.replacingOccurrences(of: " x ", with: ",")
+            seg = seg.replacingOccurrences(of: " • ", with: ",")
+            seg = seg.replacingOccurrences(of: " · ", with: ",")
+            seg = seg.replacingOccurrences(of: " / ", with: ",")
             for piece in seg.components(separatedBy: ",") {
                 let clean = piece.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !clean.isEmpty else { continue }
@@ -70,6 +78,45 @@ enum ArtistParser {
             }
         }
         return out
+    }
+
+    static func extractFeaturedArtists(fromTitle title: String) -> [String] {
+        guard let regex = featClauseRegex else { return [] }
+        let nsRange = NSRange(title.startIndex..<title.endIndex, in: title)
+        let matches = regex.matches(in: title, range: nsRange)
+        var out: [String] = []
+        var seen = Set<String>()
+        for match in matches where match.numberOfRanges > 1 {
+            guard let range = Range(match.range(at: 1), in: title) else { continue }
+            let clause = String(title[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+            for name in splitArtistNames(clause) {
+                if seen.insert(name.lowercased()).inserted {
+                    out.append(name)
+                }
+            }
+        }
+        return out
+    }
+
+    static func merge(_ lists: [[TrackArtist]]) -> [TrackArtist] {
+        var result: [TrackArtist] = []
+        var indexByKey: [String: Int] = [:]
+        for list in lists {
+            for item in list {
+                let cleanName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanName.isEmpty else { continue }
+                let key = cleanName.lowercased()
+                if let existingIdx = indexByKey[key] {
+                    if (result[existingIdx].browseId ?? "").isEmpty, let bid = item.browseId, !bid.isEmpty {
+                        result[existingIdx] = TrackArtist(name: result[existingIdx].name, browseId: bid)
+                    }
+                } else {
+                    indexByKey[key] = result.count
+                    result.append(TrackArtist(name: cleanName, browseId: item.browseId))
+                }
+            }
+        }
+        return result
     }
 }
 
@@ -107,18 +154,24 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
     }
 
     var resolvedArtists: [TrackArtist] {
-        if let artists, !artists.isEmpty {
-            return artists
+        let primary: [TrackArtist] = {
+            if let artists, !artists.isEmpty {
+                return artists
+            }
+            let names = ArtistParser.splitArtistNames(artist)
+            if names.isEmpty {
+                let clean = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { return [] }
+                return [TrackArtist(name: clean, browseId: artistId)]
+            }
+            return names.enumerated().map { idx, name in
+                TrackArtist(name: name, browseId: idx == 0 ? artistId : nil)
+            }
+        }()
+        let titleFeats = ArtistParser.extractFeaturedArtists(fromTitle: title).map {
+            TrackArtist(name: $0, browseId: nil)
         }
-        let names = ArtistParser.splitArtistNames(artist)
-        if names.isEmpty {
-            let clean = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty else { return [] }
-            return [TrackArtist(name: clean, browseId: artistId)]
-        }
-        return names.enumerated().map { idx, name in
-            TrackArtist(name: name, browseId: idx == 0 ? artistId : nil)
-        }
+        return ArtistParser.merge([primary, titleFeats])
     }
 
     static func == (lhs: Track, rhs: Track) -> Bool {
@@ -175,7 +228,12 @@ struct CollectionItem: Identifiable, Codable, Hashable, Sendable {
         let cleaned = ZSEditorial.cleanSubtitle(subtitle)
         let label = kind.labelFR
         if cleaned.isEmpty { return label }
-        if cleaned.hasPrefix(label) { return cleaned }
+        let lowCleaned = cleaned.lowercased()
+        let firstPart = lowCleaned.components(separatedBy: "·").first?.trimmingCharacters(in: .whitespaces) ?? lowCleaned
+        let hasTypePrefix = ["single", "ep", "album", "playlist", "compilation"].contains {
+            firstPart == $0 || firstPart.hasPrefix($0 + " ")
+        }
+        if hasTypePrefix || cleaned.hasPrefix(label) { return cleaned }
         if kind == .artist { return label }
         return "\(label) · \(cleaned)"
     }
@@ -388,6 +446,19 @@ struct CollectionPage: Identifiable, Hashable, Sendable {
     let subtitle: String
     let thumbnail: String
     let tracks: [Track]
+
+    var resolvedArtists: [TrackArtist] {
+        let headerNames = ArtistParser.splitArtistNames(artist)
+        let headerList = headerNames.enumerated().map { idx, name in
+            TrackArtist(name: name, browseId: idx == 0 ? artistId : nil)
+        }
+        let titleFeats = ArtistParser.extractFeaturedArtists(fromTitle: title).map {
+            TrackArtist(name: $0, browseId: nil)
+        }
+        let trackCredits = tracks.prefix(8).flatMap(\.resolvedArtists)
+        let merged = ArtistParser.merge([headerList, titleFeats, trackCredits])
+        return Array(merged.prefix(8))
+    }
 }
 
 struct ArtistPage: Identifiable, Codable, Hashable, Sendable {
@@ -429,8 +500,46 @@ struct ReleaseRadarItem: Identifiable, Codable, Hashable, Sendable {
     let artistName: String
     let artistId: String
     let releaseYear: Int?
+    let releaseDate: Date?
+    let releaseType: String
     let badge: ReleaseBadge
     let sortScore: Int
+
+    init(
+        id: String,
+        collection: CollectionItem,
+        artistName: String,
+        artistId: String,
+        releaseYear: Int?,
+        releaseDate: Date? = nil,
+        releaseType: String? = nil,
+        badge: ReleaseBadge,
+        sortScore: Int
+    ) {
+        self.id = id
+        self.collection = collection
+        self.artistName = artistName
+        self.artistId = artistId
+        self.releaseYear = releaseYear
+        self.releaseDate = releaseDate
+        self.releaseType = releaseType ?? DiscographyHelper.releaseTypeLabel(for: collection)
+        self.badge = badge
+        self.sortScore = sortScore
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        collection = try c.decode(CollectionItem.self, forKey: .collection)
+        artistName = try c.decode(String.self, forKey: .artistName)
+        artistId = try c.decode(String.self, forKey: .artistId)
+        releaseYear = try c.decodeIfPresent(Int.self, forKey: .releaseYear)
+        releaseDate = try c.decodeIfPresent(Date.self, forKey: .releaseDate)
+        let rawType = try c.decodeIfPresent(String.self, forKey: .releaseType)
+        releaseType = rawType?.isEmpty == false ? rawType! : DiscographyHelper.releaseTypeLabel(for: collection)
+        badge = try c.decodeIfPresent(ReleaseBadge.self, forKey: .badge) ?? .none
+        sortScore = try c.decodeIfPresent(Int.self, forKey: .sortScore) ?? 0
+    }
 }
 
 struct ArtistDiscography: Sendable {
@@ -445,6 +554,14 @@ struct ArtistDiscography: Sendable {
 
 enum DiscographyHelper {
     private static let yearRegex = try? NSRegularExpression(pattern: "\\b(19[5-9]\\d|20[0-3]\\d)\\b")
+    private static let isoDateRegex = try? NSRegularExpression(pattern: "\\b(20[1-3]\\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])\\b")
+    private static let daysAgoRegex = try? NSRegularExpression(pattern: "il\\s+y\\s+a\\s+(\\d{1,2})\\s*(?:j|jour|jours)\\b", options: [.caseInsensitive])
+    private static let shortFRDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
 
     static func extractYear(from text: String) -> Int? {
         guard let regex = yearRegex else { return nil }
@@ -452,6 +569,93 @@ enum DiscographyHelper {
         let matches = regex.matches(in: text, range: range)
         guard let last = matches.last, let swiftRange = Range(last.range, in: text) else { return nil }
         return Int(text[swiftRange])
+    }
+
+    static func parseExplicitDate(from text: String, now: Date = Date()) -> Date? {
+        let cal = Calendar.current
+        if let regex = isoDateRegex {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            if let m = regex.firstMatch(in: text, range: range), let r = Range(m.range, in: text) {
+                let iso = String(text[r])
+                let f = DateFormatter()
+                f.locale = Locale(identifier: "en_US_POSIX")
+                f.dateFormat = "yyyy-MM-dd"
+                if let d = f.date(from: iso) { return d }
+            }
+        }
+        let low = text.lowercased()
+        if low.contains("aujourd'hui") || low.contains("today") {
+            return cal.startOfDay(for: now)
+        }
+        if low.contains("hier") || low.contains("yesterday") {
+            return cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: now))
+        }
+        if let regex = daysAgoRegex {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            if let m = regex.firstMatch(in: text, range: range), m.numberOfRanges > 1,
+               let r = Range(m.range(at: 1), in: text), let days = Int(text[r]) {
+                return cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: now))
+            }
+        }
+        return nil
+    }
+
+    static func releaseTypeLabel(for item: CollectionItem, trackCount: Int? = nil) -> String {
+        let low = "\(item.subtitle) \(item.title)".lowercased()
+        if low.contains("single") { return "Single" }
+        if low.contains("ep") { return "EP" }
+        if item.kind == .playlist { return "Playlist" }
+        if low.contains("album") { return "Album" }
+        if let trackCount, trackCount > 0 {
+            if trackCount <= 2 { return "Single" }
+            if trackCount <= 6 { return "EP" }
+        }
+        return item.kind == .album ? "Album" : item.kind.labelFR
+    }
+
+    static func isReleasedToday(date: Date?, subtitle: String, now: Date = Date()) -> Bool {
+        if let date {
+            return Calendar.current.isDate(date, inSameDayAs: now)
+        }
+        let low = subtitle.lowercased()
+        return low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti aujourd")
+    }
+
+    static func relativeDateLabel(from date: Date?, year: Int?, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        if let date {
+            let startDate = cal.startOfDay(for: date)
+            let startNow = cal.startOfDay(for: now)
+            let days = cal.dateComponents([.day], from: startDate, to: startNow).day ?? 0
+            if days <= 0 { return "Aujourd'hui" }
+            if days == 1 { return "Hier" }
+            if days < 7 { return "Il y a \(days) j" }
+            if days <= 30 {
+                let weeks = max(1, days / 7)
+                return "Il y a \(weeks) sem."
+            }
+            return shortFRDateFormatter.string(from: date)
+        }
+        if let year {
+            return "\(year)"
+        }
+        return ""
+    }
+
+    static func isWithinFreshnessWindow(date: Date?, year: Int?, maxDays: Int = 30, now: Date = Date()) -> Bool {
+        let cal = Calendar.current
+        if let date {
+            let startDate = cal.startOfDay(for: date)
+            let startNow = cal.startOfDay(for: now)
+            let days = cal.dateComponents([.day], from: startDate, to: startNow).day ?? 9999
+            return days >= -2 && days <= maxDays
+        }
+        let curYear = cal.component(.year, from: now)
+        let curMonth = cal.component(.month, from: now)
+        guard let year else { return false }
+        if year >= curYear { return true }
+        if curMonth == 1 && year == curYear - 1 { return true }
+        return false
     }
 
     static func isRecentDrop(subtitle: String, year: Int?, isTopItem: Bool, now: Date = Date()) -> ReleaseBadge {

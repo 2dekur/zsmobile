@@ -69,9 +69,9 @@ jobs:
 
           def parse_ver(v):
               parts = [int(x) for x in str(v).split(".")]
-              while len(parts) < 3:
+              while len(parts) < 4:
                   parts.append(0)
-              return tuple(parts[:3])
+              return tuple(parts[:4])
 
           if not versions:
               ver = plist_ver
@@ -84,8 +84,8 @@ jobs:
                   ver = plist_ver
                   build = max(plist_build, latest_build + 1)
               else:
-                  maj, mino, pat = parse_ver(latest_ver)
-                  ver = f"{maj}.{mino}.{pat + 1}"
+                  maj, mino, pat, sub = parse_ver(latest_ver)
+                  ver = f"{maj}.{mino}.{pat}.{sub + 1}"
                   build = max(plist_build, latest_build) + 1
 
           print(f"{ver} {build}")
@@ -128,6 +128,7 @@ jobs:
 
           xcodegen generate --spec project.yml
 
+          MK_VER="$(echo "${VERSION}" | awk -F. '{if (NF>3) printf "%s.%s.%s", $1,$2,$3; else print $0}')"
           xcodebuild \
             -project Zsound.xcodeproj \
             -scheme Zsound \
@@ -135,7 +136,7 @@ jobs:
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
-            MARKETING_VERSION="${VERSION}" \
+            MARKETING_VERSION="${MK_VER}" \
             CURRENT_PROJECT_VERSION="${BUILD}" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="" \
             CODE_SIGNING_ALLOWED=NO \
@@ -150,6 +151,7 @@ jobs:
 
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" Payload/Zsound.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" Payload/Zsound.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :ZsoundDisplayVersion ${VERSION}" Payload/Zsound.app/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :ZsoundDisplayVersion string ${VERSION}" Payload/Zsound.app/Info.plist
 
           echo "=== Mach-O SDK verification ==="
           vtool -show-build Payload/Zsound.app/Zsound

@@ -38,7 +38,7 @@ struct ZSPalette: Equatable {
                 textSecondary: Color(red: 0.843, green: 0.871, blue: 0.925),
                 textMuted: Color(hex: "A1A1AA"),
                 edge: Color.white.opacity(0.08),
-                glassTint: Color(red: 0.055, green: 0.090, blue: 0.200).opacity(0.46),
+                glassTint: Color(red: 0.040, green: 0.068, blue: 0.160).opacity(0.84),
                 glowTopLeft: Color(red: 0.165, green: 0.357, blue: 0.941).opacity(0.22),
                 glowTopRight: Color(red: 0.478, green: 0.361, blue: 1.000).opacity(0.12)
             )
@@ -56,7 +56,7 @@ struct ZSPalette: Equatable {
                 textSecondary: Color(hex: "D4D4D8"),
                 textMuted: Color(hex: "A1A1AA"),
                 edge: Color.white.opacity(0.10),
-                glassTint: Color.black.opacity(0.54),
+                glassTint: Color.black.opacity(0.86),
                 glowTopLeft: .clear,
                 glowTopRight: .clear
             )
@@ -221,7 +221,7 @@ struct LiquidGlassSurface: View {
         let p = theme.palette
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape
-            .fill(.ultraThinMaterial)
+            .fill(.regularMaterial)
             .overlay(shape.fill(p.glassTint))
             .overlay {
                 if let accentTint {
@@ -275,13 +275,8 @@ extension View {
     ) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            let base: Glass = {
-                if let tint {
-                    return interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
-                } else {
-                    return interactive ? .regular.interactive() : .regular
-                }
-            }()
+            let effectiveTint = tint ?? Color.black.opacity(0.62)
+            let base: Glass = interactive ? .regular.tint(effectiveTint).interactive() : .regular.tint(effectiveTint)
             if isCapsule {
                 self.glassEffect(base, in: Capsule(style: .continuous))
             } else {
@@ -539,7 +534,94 @@ struct ShimmerBox: View {
                     sweep = 1.4
                 }
             }
+            .onDisappear {
+                sweep = -1.2
+            }
         }
+    }
+}
+
+enum DominantColorCache {
+    private static let cache: NSCache<NSString, UIColor> = {
+        let c = NSCache<NSString, UIColor>()
+        c.countLimit = 80
+        return c
+    }()
+
+    static func clear() {
+        cache.removeAllObjects()
+    }
+
+    static func extract(from urlString: String) async -> Color? {
+        guard !urlString.isEmpty else { return nil }
+        let thumbURL = sizedThumb(urlString, px: 64)
+        let key = thumbURL as NSString
+        if let hit = cache.object(forKey: key) {
+            return Color(uiColor: hit)
+        }
+        guard let img = await ImageLoader.shared.load(thumbURL),
+              let uiColor = await Task.detached(priority: .utility, operation: {
+                  sampleDominant(in: img)
+              }).value
+        else { return nil }
+        cache.setObject(uiColor, forKey: key)
+        return Color(uiColor: uiColor)
+    }
+
+    private static func sampleDominant(in image: UIImage) -> UIColor? {
+        guard let cgImage = image.cgImage else { return nil }
+        let size = 16
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        var weightedR = 0.0
+        var weightedG = 0.0
+        var weightedB = 0.0
+        var totalWeight = 0.0
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[i]) / 255.0
+            let g = Double(pixels[i + 1]) / 255.0
+            let b = Double(pixels[i + 2]) / 255.0
+            let maxC = max(r, g, b)
+            let minC = min(r, g, b)
+            let sat = maxC > 0 ? (maxC - minC) / maxC : 0
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            if lum < 0.07 || lum > 0.93 { continue }
+            let weight = (0.25 + sat * 2.2) * (1.15 - abs(lum - 0.5))
+            weightedR += r * weight
+            weightedG += g * weight
+            weightedB += b * weight
+            totalWeight += weight
+        }
+
+        guard totalWeight > 0 else { return nil }
+        let avgColor = UIColor(
+            red: weightedR / totalWeight,
+            green: weightedG / totalWeight,
+            blue: weightedB / totalWeight,
+            alpha: 1.0
+        )
+        var h: CGFloat = 0
+        var s: CGFloat = 0
+        var v: CGFloat = 0
+        var a: CGFloat = 1
+        guard avgColor.getHue(&h, saturation: &s, brightness: &v, alpha: &a) else {
+            return avgColor
+        }
+        let tunedS = max(0.32, min(0.88, s * 1.15))
+        let tunedV = max(0.38, min(0.58, v))
+        return UIColor(hue: h, saturation: tunedS, brightness: tunedV, alpha: 1.0)
     }
 }
 
@@ -550,12 +632,13 @@ private struct MarqueeWidthKey: PreferenceKey {
     }
 }
 
-/// Smooth Spotify-style horizontal marquee when `text` exceeds container width; static when it fits.
+/// Smooth Spotify-style horizontal marquee when `text` exceeds container width; never expands parent layout bounds.
 struct MarqueeText: View {
     let text: String
     let font: Font
     let color: Color
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var textWidth: CGFloat = 0
     @State private var containerWidth: CGFloat = 0
     @State private var offsetX: CGFloat = 0
@@ -568,73 +651,79 @@ struct MarqueeText: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Text(text)
-                .font(font)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .opacity(0)
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(key: MarqueeWidthKey.self, value: geo.size.width)
-                    }
-                )
-                .onPreferenceChange(MarqueeWidthKey.self) { w in
-                    textWidth = w
-                    restartLoop()
-                }
+        GeometryReader { geo in
+            let availableW = max(1, geo.size.width)
+            HStack(spacing: gap) {
+                Text(text)
+                    .font(font)
+                    .foregroundColor(color)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .background(
+                        GeometryReader { textGeo in
+                            Color.clear.preference(key: MarqueeWidthKey.self, value: textGeo.size.width)
+                        }
+                    )
 
-            GeometryReader { geo in
-                HStack(spacing: gap) {
+                if overflows {
                     Text(text)
                         .font(font)
                         .foregroundColor(color)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-
+                }
+            }
+            .offset(x: offsetX)
+            .frame(width: availableW, height: geo.size.height, alignment: .leading)
+            .clipped()
+            .mask(
+                Group {
                     if overflows {
-                        Text(text)
-                            .font(font)
-                            .foregroundColor(color)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black, location: 0.03),
+                                .init(color: .black, location: 0.92),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    } else {
+                        Color.black
                     }
                 }
-                .offset(x: offsetX)
-                .frame(width: geo.size.width, alignment: .leading)
-                .clipped()
-                .mask(
-                    Group {
-                        if overflows {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .black, location: 0.03),
-                                    .init(color: .black, location: 0.92),
-                                    .init(color: .clear, location: 1.0),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        } else {
-                            Color.black
-                        }
-                    }
-                )
-                .onAppear {
-                    containerWidth = geo.size.width
-                    restartLoop()
-                }
-                .onChange(of: geo.size.width) { w in
-                    containerWidth = w
+            )
+            .onAppear {
+                containerWidth = availableW
+                restartLoop()
+            }
+            .onChange(of: availableW) { w in
+                containerWidth = w
+                restartLoop()
+            }
+            .onPreferenceChange(MarqueeWidthKey.self) { w in
+                if abs(textWidth - w) > 0.5 {
+                    textWidth = w
                     restartLoop()
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 28)
+        .clipped()
         .onChange(of: text) { _ in
             offsetX = 0
             restartLoop()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                restartLoop()
+            } else {
+                animTask?.cancel()
+                animTask = nil
+                offsetX = 0
+            }
         }
         .onDisappear {
             animTask?.cancel()
@@ -645,7 +734,7 @@ struct MarqueeText: View {
     private func restartLoop() {
         animTask?.cancel()
         offsetX = 0
-        guard overflows else { return }
+        guard overflows, scenePhase == .active else { return }
         let dist = textWidth + gap
         let duration = max(3.5, Double(dist) / 34.0)
         animTask = Task { @MainActor in

@@ -11,6 +11,8 @@ struct ReleaseRadarSection: View {
     @EnvironmentObject private var radar: ReleaseRadarStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
+    @State private var loadingDropId: String? = nil
+
     private var isFriday: Bool {
         Calendar.current.component(.weekday, from: Date()) == 6
     }
@@ -95,7 +97,8 @@ struct ReleaseRadarSection: View {
                                             .foregroundColor(p.textPrimary)
                                             .lineLimit(1)
 
-                                        Text(drop.artistName + (drop.releaseYear.map { " · \($0)" } ?? ""))
+                                        let relDate = DiscographyHelper.relativeDateLabel(from: drop.releaseDate, year: drop.releaseYear)
+                                        Text(relDate.isEmpty ? drop.artistName : "\(drop.artistName) · \(relDate)")
                                             .font(.system(size: 12))
                                             .foregroundColor(p.textMuted)
                                             .lineLimit(1)
@@ -121,6 +124,8 @@ struct ReleaseRadarDetailView: View {
     @EnvironmentObject private var radar: ReleaseRadarStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var nav: NavigationCoordinator
+
+    @State private var loadingDropId: String? = nil
 
     private var isFriday: Bool {
         Calendar.current.component(.weekday, from: Date()) == 6
@@ -192,7 +197,11 @@ struct ReleaseRadarDetailView: View {
                                             .font(.system(size: 15.5, weight: .bold))
                                             .foregroundColor(p.textPrimary)
                                             .lineLimit(1)
-                                        Text("\(drop.artistName) · \(drop.collection.displaySubtitle)")
+                                        let relDate = DiscographyHelper.relativeDateLabel(from: drop.releaseDate, year: drop.releaseYear)
+                                        let metaLine = [drop.artistName, drop.releaseType, relDate]
+                                            .filter { !$0.isEmpty }
+                                            .joined(separator: " · ")
+                                        Text(metaLine)
                                             .font(.system(size: 12.5))
                                             .foregroundColor(p.textMuted)
                                             .lineLimit(1)
@@ -203,15 +212,58 @@ struct ReleaseRadarDetailView: View {
                             }
                             .buttonStyle(PressScaleStyle(scale: 0.985))
 
-                            if !drop.artistId.isEmpty {
+                            HStack(spacing: 4) {
                                 Button {
-                                    Haptics.light()
-                                    nav.push(.artist(id: drop.artistId, name: drop.artistName))
+                                    Task { await playDrop(drop) }
                                 } label: {
-                                    Image(systemName: "person.circle")
-                                        .font(.system(size: 20))
+                                    ZStack {
+                                        Circle()
+                                            .fill(p.accent.opacity(0.18))
+                                            .frame(width: 36, height: 36)
+                                        if loadingDropId == drop.id {
+                                            ProgressView()
+                                                .scaleEffect(0.72)
+                                                .tint(p.accentLight)
+                                        } else {
+                                            Image(systemName: "play.fill")
+                                                .font(.system(size: 13.5, weight: .bold))
+                                                .foregroundColor(p.accentLight)
+                                                .offset(x: 1)
+                                        }
+                                    }
+                                    .frame(width: 40, height: 44)
+                                }
+                                .buttonStyle(PressScaleStyle(scale: 0.88))
+
+                                Menu {
+                                    Button {
+                                        nav.push(.collection(drop.collection))
+                                    } label: {
+                                        Label("Ouvrir \(drop.releaseType)", systemImage: "opticaldisc")
+                                    }
+                                    if !drop.artistId.isEmpty {
+                                        Button {
+                                            nav.push(.artist(id: drop.artistId, name: drop.artistName))
+                                        } label: {
+                                            Label("Voir l'artiste", systemImage: "person")
+                                        }
+                                    }
+                                    let isSaved = library.isSaved(drop.collection.id)
+                                    Button {
+                                        let nowSaved = library.toggleSave(drop.collection)
+                                        player.showToast(nowSaved ? "Ajouté à ta bibliothèque" : "Retiré de ta bibliothèque")
+                                    } label: {
+                                        Label(
+                                            isSaved ? "Retirer de la bibliothèque" : "Sauvegarder",
+                                            systemImage: isSaved ? "heart.fill" : "heart"
+                                        )
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 16, weight: .semibold))
                                         .foregroundColor(p.textMuted)
-                                        .frame(width: 44, height: 44)
+                                        .frame(width: 32, height: 44)
+                                        .contentShape(Rectangle())
                                 }
                             }
                         }
@@ -231,11 +283,27 @@ struct ReleaseRadarDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {
-            radar.refresh(library: library, force: true)
+            await radar.refreshAsync(library: library, force: true)
         }
         .task {
             radar.refreshIfStale(library: library)
         }
+    }
+
+    private func playDrop(_ drop: ReleaseRadarItem) async {
+        loadingDropId = drop.id
+        defer { loadingDropId = nil }
+        guard let page = try? await YouTube.collection(id: drop.collection.id), !page.tracks.isEmpty else {
+            player.showToast("Impossible de lancer cette sortie.")
+            return
+        }
+        player.playList(
+            page.tracks,
+            startAt: 0,
+            source: PlaySource(title: drop.collection.zsDisplayTitle, kind: drop.collection.kind, id: drop.collection.id),
+            shuffle: false
+        )
+        library.rememberCollection(drop.collection)
     }
 }
 

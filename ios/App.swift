@@ -116,11 +116,15 @@ private struct FloatingDockOverlay: View {
         Group {
             // Bottom gradient scrim so scrolling content dissolves gently behind the floating dock
             LinearGradient(
-                colors: [.clear, theme.palette.bg.opacity(0.75), theme.palette.bg],
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: theme.palette.bg.opacity(0.88), location: 0.35),
+                    .init(color: theme.palette.bg, location: 0.72),
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: player.current != nil ? 158 : 96)
+            .frame(height: player.current != nil ? 172 : 110)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
 
