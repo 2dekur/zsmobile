@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.10",
+          "buildVersion": "10",
+          "date": "2026-12-17",
+          "localizedDescription": "Zsound v0.0.10 : pages artistes complètes (bannière OLED, dernière sortie NOUVEAU, filtres Albums/Singles/Feats, vue chronologique par année, crédits cliquables et Mix Artiste), Radar des sorties du vendredi (avec notification locale optionnelle), recherche instantanée 150 ms (Meilleur résultat avec Play direct, filtre Feats, suppression au swipe), et importation/exportation complète de playlists (liens Spotify/Apple Music/Deezer + fichiers CSV/M3U/JSON).",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10/Zsound.ipa",
+          "size": 3089532,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.9",
           "buildVersion": "9",
           "date": "2026-12-17",
@@ -109,11 +118,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.9",
+      "version": "0.0.10",
       "versionDate": "2026-12-17",
-      "versionDescription": "Zsound v0.0.9 : optimisation complète pixel par pixel (noir pur OLED #000000, typographie #F5F5F7 / #A1A1AA, grille 4/8 pt), contrôles du lecteur redessinés (zones tactiles 48+ pt, rebond spring, décalage directionnel Suivant/Précédent, morphing Play/Pause 0 ms), pochette glissable synchronisée sans flash noir avec titre défilant, et fluidité 60/120 Hz.",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.9/Zsound.ipa",
-      "size": 2725780
+      "versionDescription": "Zsound v0.0.10 : pages artistes complètes (bannière OLED, dernière sortie NOUVEAU, filtres Albums/Singles/Feats, vue chronologique par année, crédits cliquables et Mix Artiste), Radar des sorties du vendredi (avec notification locale optionnelle), recherche instantanée 150 ms (Meilleur résultat avec Play direct, filtre Feats, suppression au swipe), et importation/exportation complète de playlists (liens Spotify/Apple Music/Deezer + fichiers CSV/M3U/JSON).",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10/Zsound.ipa",
+      "size": 3089532
     }
   ],
   "news": []
