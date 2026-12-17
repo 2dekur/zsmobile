@@ -116,18 +116,33 @@ jobs:
           PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
           python3 - <<'PY'
-          import base64, os
+          import base64, os, re, subprocess
 
           key_id = os.environ["KEY_ID"].strip()
           raw = os.environ["PRIVATE_KEY"].strip()
-          if "BEGIN PRIVATE KEY" not in raw:
-              raw = base64.b64decode(raw).decode("utf-8").strip()
+
+          if "BEGIN PRIVATE KEY" in raw:
+              pem = raw.replace("\r\n", "\n").replace("\r", "\n")
+          else:
+              compact = re.sub(r"\s+", "", raw)
+              decoded = base64.b64decode(compact)
+              pem = None
+              try:
+                  txt = decoded.decode("utf-8").strip()
+                  if "BEGIN PRIVATE KEY" in txt:
+                      pem = txt.replace("\r\n", "\n").replace("\r", "\n")
+              except UnicodeDecodeError:
+                  pass
+              if pem is None:
+                  lines = [compact[i:i+64] for i in range(0, len(compact), 64)]
+                  pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END PRIVATE KEY-----"
 
           out_path = os.path.join(os.environ["RUNNER_TEMP"], f"AuthKey_{key_id}.p8")
           with open(out_path, "w", encoding="utf-8", newline="\n") as f:
-              f.write(raw + "\n")
+              f.write(pem.strip() + "\n")
           os.chmod(out_path, 0o600)
-          print(f"Clé API prête : {out_path}")
+          subprocess.run(["openssl", "pkey", "-in", out_path, "-noout"], check=True)
+          print(f"Clé API prête et vérifiée : {out_path}")
           PY
 
       - name: Build & archive iOS app
