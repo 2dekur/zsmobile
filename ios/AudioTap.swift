@@ -165,12 +165,21 @@ final class LiveAudioDSP: @unchecked Sendable {
             unprepare: zsTapUnprepare,
             process: zsTapProcess
         )
+        #if compiler(>=6.2)
+        var tapOut: MTAudioProcessingTap?
+        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tapOut)
+        _ = context
+        guard status == noErr, let tap = tapOut else {
+            return
+        }
+        #else
         var tapOut: Unmanaged<MTAudioProcessingTap>?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tapOut)
         _ = context
         guard status == noErr, let tap = tapOut?.takeRetainedValue() else {
             return
         }
+        #endif
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
