@@ -81,8 +81,9 @@ final class ReleaseRadarStore: ObservableObject {
             lastUpdated = nil
         }
         refreshTask?.cancel()
-        let task = Task { [weak self] in
+        let task = Task<Void, Never> { [weak self] in
             await self?.runRefresh(library: library, forceRefresh: force)
+            return
         }
         refreshTask = task
         await task.value
