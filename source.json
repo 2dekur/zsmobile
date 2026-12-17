@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.4",
+          "buildVersion": "4",
+          "date": "2026-12-17",
+          "localizedDescription": "Vraie durée des morceaux et crossfade calibré sur la fin réelle, sélecteur multi-artistes façon Spotify avec album cliquable, cartes et sections éditoriales 100 % ZS sans texte doublé, ouverture auto du clavier sur Recherche, et Liquid Glass natif iOS 26+.",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.4/Zsound.ipa",
+          "size": 1609635,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.3",
           "buildVersion": "3",
           "date": "2026-12-17",
@@ -55,11 +64,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.3",
+      "version": "0.0.4",
       "versionDate": "2026-12-17",
-      "versionDescription": "Fondu enchaîné (crossfade fluide façon Spotify), persistance renforcée des réglages/likes/playlists lors des mises à jour, identité visuelle ZS sur les playlists éditoriales, barre d'onglets Liquid Glass plus fluide, et recherche récente interactive avec animations.",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.3/Zsound.ipa",
-      "size": 1552633
+      "versionDescription": "Vraie durée des morceaux et crossfade calibré sur la fin réelle, sélecteur multi-artistes façon Spotify avec album cliquable, cartes et sections éditoriales 100 % ZS sans texte doublé, ouverture auto du clavier sur Recherche, et Liquid Glass natif iOS 26+.",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.4/Zsound.ipa",
+      "size": 1609635
     }
   ],
   "news": []
