@@ -86,6 +86,33 @@ final class LibraryStore: ObservableObject {
     @Published var smartShuffle: Bool {
         didSet { UserDefaults.standard.set(smartShuffle, forKey: "zs.smartShuffle") }
     }
+    @Published var eqEnabled: Bool {
+        didSet { UserDefaults.standard.set(eqEnabled, forKey: "zs.eqEnabled") }
+    }
+    @Published var eqPreset: EQPreset {
+        didSet { UserDefaults.standard.set(eqPreset.rawValue, forKey: "zs.eqPreset") }
+    }
+    @Published var eqBands: [Double] {
+        didSet { UserDefaults.standard.set(eqBands, forKey: "zs.eqBands") }
+    }
+    @Published var bassBoostDb: Double {
+        didSet { UserDefaults.standard.set(bassBoostDb, forKey: "zs.bassBoost") }
+    }
+    @Published var monoAudio: Bool {
+        didSet { UserDefaults.standard.set(monoAudio, forKey: "zs.monoAudio") }
+    }
+    @Published var crossfadeSeconds: Double {
+        didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: "zs.crossfade") }
+    }
+    @Published var playbackSpeed: Double {
+        didSet { UserDefaults.standard.set(playbackSpeed, forKey: "zs.speed") }
+    }
+    @Published var dataSaver: Bool {
+        didSet { UserDefaults.standard.set(dataSaver, forKey: "zs.dataSaver") }
+    }
+    @Published var keepScreenAwakeLyrics: Bool {
+        didSet { UserDefaults.standard.set(keepScreenAwakeLyrics, forKey: "zs.awakeLyrics") }
+    }
 
     private let fileURL: URL
     private var saveWorkItem: DispatchWorkItem?
@@ -114,6 +141,18 @@ final class LibraryStore: ObservableObject {
         let algoRaw = UserDefaults.standard.string(forKey: "zs.algoMode") ?? AlgoMode.balanced.rawValue
         self.algoMode = AlgoMode(rawValue: algoRaw) ?? .balanced
         self.smartShuffle = UserDefaults.standard.object(forKey: "zs.smartShuffle") as? Bool ?? false
+        self.eqEnabled = UserDefaults.standard.object(forKey: "zs.eqEnabled") as? Bool ?? false
+        let eqRaw = UserDefaults.standard.string(forKey: "zs.eqPreset") ?? EQPreset.flat.rawValue
+        self.eqPreset = EQPreset(rawValue: eqRaw) ?? .flat
+        let storedBands = UserDefaults.standard.array(forKey: "zs.eqBands") as? [Double]
+        self.eqBands = (storedBands?.count == 6) ? storedBands! : self.eqPreset.bands
+        self.bassBoostDb = UserDefaults.standard.object(forKey: "zs.bassBoost") as? Double ?? 0.0
+        self.monoAudio = UserDefaults.standard.object(forKey: "zs.monoAudio") as? Bool ?? false
+        self.crossfadeSeconds = UserDefaults.standard.object(forKey: "zs.crossfade") as? Double ?? 0.0
+        let spd = UserDefaults.standard.object(forKey: "zs.speed") as? Double ?? 1.0
+        self.playbackSpeed = (0.5...2.0).contains(spd) ? spd : 1.0
+        self.dataSaver = UserDefaults.standard.object(forKey: "zs.dataSaver") as? Bool ?? false
+        self.keepScreenAwakeLyrics = UserDefaults.standard.object(forKey: "zs.awakeLyrics") as? Bool ?? true
 
         loadFromDisk()
     }
@@ -172,6 +211,97 @@ final class LibraryStore: ObservableObject {
         }
         saveWorkItem = work
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    // MARK: - Equalizer & Backup Helpers
+
+    func selectEQPreset(_ preset: EQPreset) {
+        eqPreset = preset
+        if preset != .custom {
+            eqBands = preset.bands
+        }
+        if preset != .flat {
+            eqEnabled = true
+        }
+    }
+
+    func setEQBand(_ index: Int, gainDb: Double) {
+        guard eqBands.indices.contains(index) else { return }
+        var updated = eqBands
+        updated[index] = min(12.0, max(-12.0, gainDb))
+        eqBands = updated
+        eqPreset = .custom
+        eqEnabled = true
+    }
+
+    func resetEQ() {
+        eqBands = [0, 0, 0, 0, 0, 0]
+        bassBoostDb = 0.0
+        eqPreset = .flat
+    }
+
+    func exportBackupJSON() -> String? {
+        var payload = LibraryPayload()
+        payload.likes = likes
+        payload.recents = recents
+        payload.recentCols = recentCols
+        payload.playlists = playlists
+        payload.saved = saved
+        payload.searches = searches
+        payload.playCounts = playCounts
+        payload.artistPlayCounts = artistPlayCounts
+        payload.totalListeningSeconds = totalListeningSeconds
+        payload.playLog = playLog
+        payload.skippedTracks = skippedTracks
+        payload.skippedArtists = skippedArtists
+        payload.dislikedTrackIds = dislikedTrackIds
+        guard let data = try? JSONEncoder().encode(payload) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult
+    func importBackupJSON(_ raw: String) -> (likes: Int, playlists: Int)? {
+        guard let data = raw.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(LibraryPayload.self, from: data)
+        else { return nil }
+
+        var addedLikes = 0
+        let existingLikeIds = Set(likes.map(\.id))
+        for t in payload.likes.reversed() where !existingLikeIds.contains(t.id) {
+            likes.insert(t, at: 0)
+            addedLikes += 1
+        }
+
+        var addedPlaylists = 0
+        let existingPlIds = Set(playlists.map(\.id))
+        for pl in payload.playlists where !existingPlIds.contains(pl.id) {
+            playlists.append(pl)
+            addedPlaylists += 1
+        }
+
+        let existingSavedIds = Set(saved.map(\.id))
+        for s in payload.saved where !existingSavedIds.contains(s.id) {
+            saved.append(s)
+        }
+
+        let existingRecentIds = Set(recents.map(\.id))
+        for r in payload.recents where !existingRecentIds.contains(r.id) {
+            recents.append(r)
+        }
+        if recents.count > 120 { recents = Array(recents.prefix(120)) }
+
+        for rec in payload.playLog {
+            playLog.append(rec)
+        }
+        if playLog.count > 2000 { playLog = Array(playLog.suffix(2000)) }
+
+        for id in payload.dislikedTrackIds where !dislikedTrackIds.contains(id) {
+            dislikedTrackIds.append(id)
+        }
+
+        dataVersion += 1
+        scheduleSave()
+        return (addedLikes, addedPlaylists)
     }
 
     // MARK: - Likes & Saved Collections

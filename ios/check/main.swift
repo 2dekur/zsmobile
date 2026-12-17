@@ -217,4 +217,90 @@ precondition(!ZSAlgorithm.isVariantTitle("MMA") && !ZSAlgorithm.isVariantTitle("
 let fmtCustomUA = AudioFormat(itag: 140, url: URL(string: "https://example.com/140")!, codec: "AAC", kbps: 128, sampleRate: 44100, contentLength: 2000, isHLS: false, userAgent: "CustomUA/1.0")
 precondition(fmtCustomUA.userAgent == "CustomUA/1.0" && sampleStream.formats[0].userAgent == "", "AudioFormat userAgent failed")
 
+// 7. ZSEqualizerDSP & Equal-Power Crossfade
+let sr = 44100.0
+let frameCount = 2048
+func rms(_ buf: [Float]) -> Double {
+    let sum = buf.dropFirst(256).reduce(0.0) { $0 + Double($1) * Double($1) }
+    return sqrt(sum / Double(buf.count - 256))
+}
+func sineWave(freq: Double, amp: Float = 0.25, phaseOffset: Double = 0.0) -> [Float] {
+    (0..<frameCount).map { i in amp * Float(sin(2.0 * Double.pi * freq * Double(i) / sr + phaseOffset)) }
+}
+
+var flatL = sineWave(freq: 440)
+var flatR = sineWave(freq: 440)
+let origRMS440 = rms(flatL)
+let flatCoeffs = ZSEqualizerDSP.computeAll(bandsDb: [0, 0, 0, 0, 0, 0], bassBoostDb: 0, sampleRate: sr)
+var stL1 = BiquadChannelState()
+var stR1 = BiquadChannelState()
+flatL.withUnsafeMutableBufferPointer { lPtr in
+    flatR.withUnsafeMutableBufferPointer { rPtr in
+        ZSEqualizerDSP.processStereo(
+            left: lPtr.baseAddress!,
+            right: rPtr.baseAddress!,
+            frameCount: frameCount,
+            coeffs: flatCoeffs,
+            preamp: 1.0,
+            eqEnabled: true,
+            mono: false,
+            stateL: &stL1,
+            stateR: &stR1
+        )
+    }
+}
+precondition(abs(rms(flatL) - origRMS440) / origRMS440 < 0.01, "Flat EQ should preserve RMS within 1%")
+
+var bassL = sineWave(freq: 60, amp: 0.2)
+var bassR = sineWave(freq: 60, amp: 0.2)
+let origRMS60 = rms(bassL)
+let bassCoeffs = ZSEqualizerDSP.computeAll(bandsDb: [8, 0, 0, 0, 0, 0], bassBoostDb: 4, sampleRate: sr)
+var stL2 = BiquadChannelState()
+var stR2 = BiquadChannelState()
+bassL.withUnsafeMutableBufferPointer { lPtr in
+    bassR.withUnsafeMutableBufferPointer { rPtr in
+        ZSEqualizerDSP.processStereo(
+            left: lPtr.baseAddress!,
+            right: rPtr.baseAddress!,
+            frameCount: frameCount,
+            coeffs: bassCoeffs,
+            preamp: 1.0,
+            eqEnabled: true,
+            mono: false,
+            stateL: &stL2,
+            stateR: &stR2
+        )
+    }
+}
+precondition(rms(bassL) > origRMS60 * 1.4, "Bass boost should significantly boost 60 Hz RMS")
+
+var monoL = sineWave(freq: 300, amp: 0.4)
+var monoR = sineWave(freq: 500, amp: 0.2)
+var stL3 = BiquadChannelState()
+var stR3 = BiquadChannelState()
+monoL.withUnsafeMutableBufferPointer { lPtr in
+    monoR.withUnsafeMutableBufferPointer { rPtr in
+        ZSEqualizerDSP.processStereo(
+            left: lPtr.baseAddress!,
+            right: rPtr.baseAddress!,
+            frameCount: frameCount,
+            coeffs: flatCoeffs,
+            preamp: 1.0,
+            eqEnabled: false,
+            mono: true,
+            stateL: &stL3,
+            stateR: &stR3
+        )
+    }
+}
+for i in 0..<frameCount {
+    precondition(abs(monoL[i] - monoR[i]) < 1e-6, "Mono folddown mismatch at \(i)")
+}
+
+for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+    let (outG, inG) = ZSEqualizerDSP.equalPowerCrossfade(progress: t)
+    let power = Double(outG * outG + inG * inG)
+    precondition(abs(power - 1.0) < 0.001, "Equal-power crossfade power sum failed at \(t): \(power)")
+}
+
 print("all iOS core checks ok")

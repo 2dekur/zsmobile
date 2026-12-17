@@ -1,6 +1,7 @@
 // Zsound iOS: Instagram-style Liquid Glass Tab Bar, Floating Mini Player, Full Player (Artwork/Lyrics, Scrubber, AirPlay), Queue & Sleep Timer.
 import AVKit
 import SwiftUI
+import UIKit
 
 // MARK: - Instagram-style Floating Liquid Glass Tab Bar
 
@@ -396,20 +397,36 @@ struct FullPlayerView: View {
                                 .buttonStyle(PressScaleStyle(scale: 0.85))
                             }
 
-                            if let meta = player.streamMeta {
-                                HStack(spacing: 6) {
-                                    Image(systemName: meta.effectiveQuality == .zs ? "sparkles" : "waveform")
-                                        .font(.system(size: 11, weight: .bold))
-                                    Text("\(meta.effectiveQuality.title) · \(meta.codec) \(meta.kbps) kbps")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .lineLimit(1)
+                            HStack(spacing: 8) {
+                                if let meta = player.streamMeta {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: meta.effectiveQuality == .zs ? "sparkles" : "waveform")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text("\(meta.effectiveQuality.title) · \(meta.codec) \(meta.kbps) kbps")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundColor(p.accentLight)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(p.accent.opacity(0.18))
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().strokeBorder(p.accentLight.opacity(0.28), lineWidth: 0.7))
                                 }
-                                .foregroundColor(p.accentLight)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(p.accent.opacity(0.18))
-                                .clipShape(Capsule())
-                                .overlay(Capsule().strokeBorder(p.accentLight.opacity(0.28), lineWidth: 0.7))
+
+                                Button {
+                                    cyclePlaybackSpeed()
+                                } label: {
+                                    Text(speedLabel(library.playbackSpeed))
+                                        .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                                        .foregroundColor(abs(library.playbackSpeed - 1.0) > 0.01 ? .white : p.textSecondary)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(abs(library.playbackSpeed - 1.0) > 0.01 ? p.accent : p.cardFill)
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().strokeBorder(p.edge, lineWidth: 0.7))
+                                }
+                                .accessibilityLabel("Vitesse de lecture")
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -507,7 +524,7 @@ struct FullPlayerView: View {
                         .padding(.horizontal, 20)
                         .padding(.top, 10)
 
-                        // Bottom Action Bar: Lyrics, AirPlay, Sleep Timer, Queue
+                        // Bottom Action Bar: Lyrics, Equalizer, AirPlay, Sleep Timer, Queue
                         HStack {
                             Button {
                                 Haptics.light()
@@ -523,6 +540,21 @@ struct FullPlayerView: View {
                                     .background(showLyrics ? p.cardFillStrong : Color.clear)
                                     .clipShape(Circle())
                             }
+
+                            Spacer()
+
+                            Button {
+                                Haptics.light()
+                                nav.activeSheet = .equalizer
+                            } label: {
+                                Image(systemName: "slider.vertical.3")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
+                                    .frame(width: 44, height: 44)
+                                    .background(library.eqEnabled ? p.cardFillStrong : Color.clear)
+                                    .clipShape(Circle())
+                            }
+                            .accessibilityLabel("Égaliseur")
 
                             Spacer()
 
@@ -616,12 +648,39 @@ struct FullPlayerView: View {
                 lyrics = nil
             }
         }
+        .onChange(of: showLyrics) { on in
+            UIApplication.shared.isIdleTimerDisabled = on && library.keepScreenAwakeLyrics
+        }
+        .onChange(of: library.keepScreenAwakeLyrics) { awake in
+            UIApplication.shared.isIdleTimerDisabled = showLyrics && awake
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         .sheet(item: Binding(
             get: { nav.fullPlayerPresented ? nav.activeSheet : nil },
             set: { nav.activeSheet = $0 }
         )) { sheet in
             SheetPresenter(sheet: sheet)
         }
+    }
+
+    private func speedLabel(_ speed: Double) -> String {
+        if abs(speed - 1.0) < 0.01 { return "1×" }
+        if abs((speed * 100).rounded() - speed * 100) < 0.5 && Int((speed * 100).rounded()) % 10 != 0 {
+            return String(format: "%.2f×", speed)
+        }
+        return String(format: "%.2g×", speed)
+    }
+
+    private func cyclePlaybackSpeed() {
+        let steps: [Double] = [1.0, 1.15, 1.25, 1.5, 0.75, 0.85]
+        let curIdx = steps.enumerated().min(by: { abs($0.element - library.playbackSpeed) < abs($1.element - library.playbackSpeed) })?.offset ?? 0
+        let nextSpeed = steps[(curIdx + 1) % steps.count]
+        Haptics.selection()
+        library.playbackSpeed = nextSpeed
+        player.applyPlaybackSpeed()
+        player.showToast("Vitesse : \(speedLabel(nextSpeed))")
     }
 
     private func loadLyrics(for track: Track) async {
@@ -884,11 +943,30 @@ struct QueueSheetView: View {
             p.surface.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("File d'attente")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(p.textPrimary)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 18)
+                    HStack {
+                        Text("File d'attente")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(p.textPrimary)
+                        if library.crossfadeSeconds > 0 {
+                            Text("Fondu \(Int(library.crossfadeSeconds)) s")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(p.accentLight)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(p.accent.opacity(0.18))
+                                .clipShape(Capsule())
+                        }
+                        Spacer()
+                        if !upcoming.isEmpty {
+                            Button("Vider") {
+                                player.clearUpcomingQueue()
+                            }
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(Color.red.opacity(0.9))
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 18)
 
                     if let cur = player.current {
                         Text("En cours")
@@ -957,6 +1035,18 @@ struct QueueSheetView: View {
                                         Spacer()
                                     }
                                     .contentShape(Rectangle())
+                                }
+
+                                if offset > 0 {
+                                    Button {
+                                        player.moveQueueItemToNext(from: qIndex)
+                                    } label: {
+                                        Image(systemName: "arrow.up.to.line")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundColor(p.accentLight)
+                                            .frame(width: 34, height: 34)
+                                    }
+                                    .accessibilityLabel("Lire juste après")
                                 }
 
                                 Button {
@@ -1078,6 +1168,219 @@ struct SheetPresenter: View {
             SleepTimerSheet()
         case .wrapped:
             ZSWrappedSheet()
+        case .equalizer:
+            EqualizerSheetView()
+        }
+    }
+}
+
+// MARK: - 6-Band Equalizer & Sound FX Sheet
+
+struct EqualizerSheetView: View {
+    @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerEngine
+
+    var body: some View {
+        let p = theme.palette
+        let presets = EQPreset.allCases.filter { $0 != .custom || library.eqPreset == .custom }
+        ZStack {
+            p.surface.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text("Égaliseur audio")
+                            .font(.system(size: 22, weight: .heavy))
+                            .foregroundColor(p.textPrimary)
+                        Spacer()
+                        Button("Réinitialiser") {
+                            Haptics.light()
+                            library.resetEQ()
+                            player.syncDSP()
+                        }
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(p.accentLight)
+                    }
+                    .padding(.top, 18)
+
+                    Toggle(isOn: $library.eqEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Activer l'égaliseur")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(p.textPrimary)
+                            Text("DSP 6 bandes en temps réel · Zéro latence")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(p.textMuted)
+                        }
+                    }
+                    .tint(p.accent)
+                    .onChange(of: library.eqEnabled) { _ in player.syncDSP() }
+                    .padding(14)
+                    .background(p.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(presets) { preset in
+                                let isOn = library.eqPreset == preset
+                                Button {
+                                    Haptics.selection()
+                                    library.selectEQPreset(preset)
+                                    player.syncDSP()
+                                } label: {
+                                    Text(preset.title)
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundColor(isOn ? .white : p.textSecondary)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 34)
+                                        .background(isOn ? p.accent : p.cardFill)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+
+                    EQCurvePreview(
+                        bands: library.eqBands,
+                        bassBoost: library.bassBoostDb,
+                        enabled: library.eqEnabled
+                    )
+                    .frame(height: 112)
+
+                    VStack(spacing: 10) {
+                        ForEach(0..<ZSEqualizerDSP.labels.count, id: \.self) { i in
+                            let val = i < library.eqBands.count ? library.eqBands[i] : 0.0
+                            HStack(spacing: 10) {
+                                Text("\(ZSEqualizerDSP.labels[i]) Hz")
+                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                                    .foregroundColor(p.textSecondary)
+                                    .frame(width: 54, alignment: .leading)
+                                Slider(
+                                    value: Binding(
+                                        get: { i < library.eqBands.count ? library.eqBands[i] : 0.0 },
+                                        set: { newVal in
+                                            library.setEQBand(i, gainDb: newVal)
+                                            player.syncDSP()
+                                        }
+                                    ),
+                                    in: -12...12,
+                                    step: 0.5
+                                )
+                                .tint(library.eqEnabled ? p.accentLight : p.textMuted)
+                                Text(String(format: "%+.1f dB", val))
+                                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
+                                    .frame(width: 58, alignment: .trailing)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(p.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    VStack(spacing: 12) {
+                        HStack {
+                            Label("Bass Boost", systemImage: "speaker.wave.3.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(p.textPrimary)
+                            Spacer()
+                            Text(String(format: "+%.1f dB", library.bassBoostDb))
+                                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                .foregroundColor(p.accentLight)
+                        }
+                        Slider(value: $library.bassBoostDb, in: 0...6, step: 0.5)
+                            .tint(p.accent)
+                            .onChange(of: library.bassBoostDb) { val in
+                                if val > 0 && !library.eqEnabled { library.eqEnabled = true }
+                                player.syncDSP()
+                            }
+
+                        Divider().background(p.edge)
+
+                        Toggle(isOn: $library.monoAudio) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Audio Mono")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Fusionne gauche et droite (utile avec un seul écouteur)")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
+                        .onChange(of: library.monoAudio) { _ in player.syncDSP() }
+                    }
+                    .padding(14)
+                    .background(p.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 32)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct EQCurvePreview: View {
+    let bands: [Double]
+    let bassBoost: Double
+    let enabled: Bool
+
+    @EnvironmentObject private var theme: ThemeManager
+
+    var body: some View {
+        let p = theme.palette
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
+            let midY = h * 0.5
+            let padX: CGFloat = 14
+            let spanW = max(1, w - padX * 2)
+            let points: [CGPoint] = (0..<6).map { i in
+                let raw = (i < bands.count ? bands[i] : 0.0) + (i == 0 ? bassBoost : 0.0)
+                let clamped = min(12.0, max(-12.0, raw))
+                let x = padX + spanW * CGFloat(i) / 5.0
+                let y = midY - CGFloat(clamped / 12.0) * (h * 0.38)
+                return CGPoint(x: x, y: y)
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(p.cardFill)
+                Path { path in
+                    path.move(to: CGPoint(x: padX, y: midY))
+                    path.addLine(to: CGPoint(x: w - padX, y: midY))
+                }
+                .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+                Path { path in
+                    guard let first = points.first else { return }
+                    path.move(to: first)
+                    for idx in 1..<points.count {
+                        let prev = points[idx - 1]
+                        let cur = points[idx]
+                        let mid = CGPoint(x: (prev.x + cur.x) / 2, y: (prev.y + cur.y) / 2)
+                        path.addQuadCurve(to: mid, control: prev)
+                        if idx == points.count - 1 {
+                            path.addQuadCurve(to: cur, control: mid)
+                        }
+                    }
+                }
+                .stroke(
+                    enabled ? p.accentLight : p.textMuted.opacity(0.6),
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
+                )
+
+                ForEach(0..<points.count, id: \.self) { idx in
+                    Circle()
+                        .fill(enabled ? p.accentLight : p.textMuted)
+                        .frame(width: 8, height: 8)
+                        .position(points[idx])
+                }
+            }
         }
     }
 }

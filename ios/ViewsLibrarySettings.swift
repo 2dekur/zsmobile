@@ -333,6 +333,7 @@ struct SettingsView: View {
     @State private var cacheBytes: Int = 0
     @State private var confirmClearHistory = false
     @State private var confirmClearSearches = false
+    @State private var confirmRestoreBackup = false
     @State private var updateStatus: String = "Vérification…"
     @State private var latestRemoteVersion: String? = nil
     @State private var latestRemoteBuild: String? = nil
@@ -438,6 +439,65 @@ struct SettingsView: View {
                         .onChange(of: library.normalizeVolume) { _ in
                             player.applyLoudnessNormalization()
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            Haptics.light()
+                            nav.activeSheet = .equalizer
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Égaliseur 6 bandes & Bass Boost")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text(library.eqEnabled
+                                         ? "\(library.eqPreset.title)\(library.bassBoostDb > 0 ? String(format: " · Bass +%.1f dB", library.bassBoostDb) : "")"
+                                         : "Désactivé")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "slider.vertical.3")
+                                    .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
+                        Toggle(isOn: $library.monoAudio) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Audio Mono")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Combine les canaux gauche et droite")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
+                        .onChange(of: library.monoAudio) { _ in player.syncDSP() }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
+                        Toggle(isOn: $library.dataSaver) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Économiseur de données")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Qualité éco en 4G/5G et pas de préchargement cellulaire")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
 
@@ -607,6 +667,73 @@ struct SettingsView: View {
 
                         Divider().background(p.edge)
 
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Lecture en fondu (Crossfade)")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Spacer()
+                                Text(library.crossfadeSeconds > 0 ? "\(Int(library.crossfadeSeconds)) s" : "Désactivé")
+                                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                    .foregroundColor(library.crossfadeSeconds > 0 ? p.accentLight : p.textMuted)
+                            }
+                            Slider(value: $library.crossfadeSeconds, in: 0...12, step: 1)
+                                .tint(p.accent)
+                            Text("Enchaîne les morceaux sans blanc en mixant la fin et le début")
+                                .font(.system(size: 12))
+                                .foregroundColor(p.textMuted)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Vitesse de lecture")
+                                .font(.system(size: 15.5, weight: .medium))
+                                .foregroundColor(p.textPrimary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach([0.75, 0.85, 1.0, 1.15, 1.25, 1.5], id: \.self) { spd in
+                                        let on = abs(library.playbackSpeed - spd) < 0.01
+                                        Button {
+                                            Haptics.selection()
+                                            library.playbackSpeed = spd
+                                            player.applyPlaybackSpeed()
+                                        } label: {
+                                            Text(spd == 1.0 ? "1×" : String(format: "%.2g×", spd))
+                                                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                                .foregroundColor(on ? .white : p.textSecondary)
+                                                .padding(.horizontal, 12)
+                                                .frame(height: 30)
+                                                .background(on ? p.accent : Color.white.opacity(0.06))
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
+                        Toggle(isOn: $library.keepScreenAwakeLyrics) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Garder l'écran allumé (Paroles)")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Empêche l'écran de se verrouiller quand les paroles sont affichées")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
                         Button {
                             Haptics.light()
                             nav.activeSheet = .sleepTimer
@@ -632,6 +759,56 @@ struct SettingsView: View {
 
                     // 4. Stockage & Données
                     settingsGroup(title: "Stockage & Données", p: p) {
+                        Button {
+                            if let json = library.exportBackupJSON() {
+                                UIPasteboard.general.string = json
+                                Haptics.success()
+                                player.showToast("Sauvegarde copiée dans le presse-papiers")
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Sauvegarder ma bibliothèque (JSON)")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Copie tes likes, playlists et historique avant une réinstall")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "square.and.arrow.up.on.square")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            confirmRestoreBackup = true
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Restaurer une sauvegarde")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Fusionne le JSON copié dans le presse-papiers")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.down.doc")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
                         Button {
                             Task {
                                 await ImageLoader.shared.clear()
@@ -762,6 +939,18 @@ struct SettingsView: View {
             Button("Effacer", role: .destructive) {
                 library.clearSearches()
                 player.showToast("Recherches effacées")
+            }
+        }
+        .alert("Restaurer depuis le presse-papiers ?", isPresented: $confirmRestoreBackup) {
+            Button("Annuler", role: .cancel) {}
+            Button("Restaurer") {
+                if let text = UIPasteboard.general.string,
+                   let res = library.importBackupJSON(text) {
+                    Haptics.success()
+                    player.showToast("Restauré : +\(res.likes) likes, +\(res.playlists) playlists")
+                } else {
+                    player.showToast("Aucune sauvegarde Zsound valide dans le presse-papiers")
+                }
             }
         }
     }

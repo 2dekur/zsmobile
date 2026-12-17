@@ -55,6 +55,7 @@ enum ActiveSheet: Identifiable {
     case queue
     case sleepTimer
     case wrapped
+    case equalizer
 
     var id: String {
         switch self {
@@ -63,6 +64,7 @@ enum ActiveSheet: Identifiable {
         case .queue: return "queue"
         case .sleepTimer: return "sleep"
         case .wrapped: return "wrapped"
+        case .equalizer: return "equalizer"
         }
     }
 }
@@ -1228,6 +1230,29 @@ struct TrackActionSheet: View {
                             sheetAction(icon: "opticaldisc", tint: p.textMuted, label: "Voir l'album") {
                                 nav.openAlbum(id: albumId, title: track.album)
                             }
+                        }
+
+                        if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.id)") {
+                            ShareLink(
+                                item: shareURL,
+                                subject: Text(track.title),
+                                message: Text("\(track.title) — \(track.artist)")
+                            ) {
+                                HStack(spacing: 16) {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 19))
+                                        .foregroundColor(p.textMuted)
+                                        .frame(width: 26)
+                                    Text("Partager le titre")
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 13)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressScaleStyle(scale: 0.985))
                         }
                     }
                     .padding(.vertical, 8)
