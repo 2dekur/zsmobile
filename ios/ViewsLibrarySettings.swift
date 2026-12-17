@@ -908,6 +908,7 @@ struct SettingsView: View {
                         }
                         .padding(16)
 
+#if !TESTFLIGHT
                         Divider().background(p.edge)
 
                         if let url = URL(string: "https://github.com/2dekur/zsmobile") {
@@ -928,6 +929,7 @@ struct SettingsView: View {
                                 .padding(.vertical, 12)
                             }
                         }
+#endif
                     }
                 }
                 .padding(.bottom, player.current != nil ? 142 : 84)
