@@ -43,23 +43,28 @@ struct TrackArtist: Identifiable, Codable, Hashable, Sendable {
 
 enum ArtistParser {
     static func splitArtistNames(_ raw: String) -> [String] {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return [] }
-        let separators = [
+        let trimmedInput = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedInput.isEmpty else { return [] }
+        let ciSeparators = [
             " featuring ", " feat. ", " feat ", " ft. ", " ft ",
-            " & ", " et ", " × ", " x ",
+            " & ", " et ",
         ]
-        for sep in separators {
-            s = s.replacingOccurrences(of: sep, with: ",", options: .caseInsensitive)
-        }
         var out: [String] = []
         var seen = Set<String>()
-        for part in s.components(separatedBy: ",") {
-            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let key = trimmed.lowercased()
-            if seen.insert(key).inserted {
-                out.append(trimmed)
+        for commaPart in trimmedInput.components(separatedBy: ",") {
+            var seg = commaPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !seg.isEmpty else { continue }
+            for sep in ciSeparators {
+                seg = seg.replacingOccurrences(of: sep, with: ",", options: .caseInsensitive)
+            }
+            seg = seg.replacingOccurrences(of: " × ", with: ",")
+            seg = seg.replacingOccurrences(of: " x ", with: ",")
+            for piece in seg.components(separatedBy: ",") {
+                let clean = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { continue }
+                if seen.insert(clean.lowercased()).inserted {
+                    out.append(clean)
+                }
             }
         }
         return out
