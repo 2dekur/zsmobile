@@ -25,7 +25,7 @@
           "version": "0.0.2",
           "buildVersion": "2",
           "date": "2026-12-17",
-          "localizedDescription": "iOS: fix init ordering in LibraryStore and MainActor isolation in AudioTap",
+          "localizedDescription": "Égaliseur 6 bandes temps réel + Bass Boost + 9 presets, lecture en fondu (Crossfade 0–12 s), vitesse de lecture, audio mono, économiseur de données, partage natif, gestion avancée de la file d'attente, écran allumé sur les paroles et sauvegarde JSON.",
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
           "size": 1444203,
           "minOSVersion": "16.0"
@@ -34,7 +34,7 @@
           "version": "0.0.1",
           "buildVersion": "1",
           "date": "2026-12-17",
-          "localizedDescription": "Zsound iOS v0.0.1: clean standalone mobile overhaul",
+          "localizedDescription": "Première version officielle sur zsmobile : thèmes Zsound Bleu & Noir pur OLED, barre Liquid Glass glissable 120 Hz, algorithme musical ZS, paroles synchronisées et démarrage audio instantané.",
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.1/Zsound.ipa",
           "size": 1340439,
           "minOSVersion": "16.0"
@@ -48,7 +48,7 @@
       },
       "version": "0.0.2",
       "versionDate": "2026-12-17",
-      "versionDescription": "iOS: fix init ordering in LibraryStore and MainActor isolation in AudioTap",
+      "versionDescription": "Égaliseur 6 bandes temps réel + Bass Boost + 9 presets, lecture en fondu (Crossfade 0–12 s), vitesse de lecture, audio mono, économiseur de données, partage natif, gestion avancée de la file d'attente, écran allumé sur les paroles et sauvegarde JSON.",
       "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
       "size": 1444203
     }
