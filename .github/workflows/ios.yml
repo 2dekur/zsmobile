@@ -1,11 +1,12 @@
-# Builds Zsound.ipa (AltStore / Sideloadly) with Xcode 26+ / iOS 26 SDK (native Liquid Glass),
-# publishes a GitHub Release, and updates source.json so iOS users receive updates automatically in AltStore.
+# Builds Zsound.ipa (AltStore / SideStore) and optional OTA Ad-Hoc IPA (Zsound-ota.ipa + ota/manifest.plist)
+# with Xcode 26+ / iOS 26 SDK (native Liquid Glass), publishes a GitHub Release, and updates source.json.
 name: iOS app
 on:
   push:
     branches: [main]
     paths-ignore:
       - 'source.json'
+      - 'ota/**'
       - 'README.md'
   workflow_dispatch:
 
@@ -49,6 +50,10 @@ jobs:
 
       - name: Build the app
         id: build
+        env:
+          ADHOC_P12_B64: ${{ secrets.IOS_ADHOC_P12_BASE64 }}
+          ADHOC_P12_PASS: ${{ secrets.IOS_ADHOC_P12_PASSWORD }}
+          ADHOC_PROFILE_B64: ${{ secrets.IOS_ADHOC_PROFILE_BASE64 }}
         run: |
           read -r VERSION BUILD <<< "$(python3 - <<'PY'
           import json, plistlib
@@ -139,8 +144,8 @@ jobs:
             DEVELOPMENT_TEAM="" \
             build
 
-          rm -rf Payload Zsound.ipa
-          mkdir -p Payload
+          rm -rf Payload Zsound.ipa Zsound-ota.ipa release_files
+          mkdir -p Payload release_files
           cp -R build/DerivedData/Build/Products/Release-iphoneos/Zsound.app Payload/Zsound.app
 
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" Payload/Zsound.app/Info.plist
@@ -156,6 +161,98 @@ jobs:
           rm -rf Payload/Zsound.app/_CodeSignature
           codesign --force --sign - Payload/Zsound.app
           zip -qr Zsound.ipa Payload
+          cp Zsound.ipa release_files/Zsound.ipa
+
+          OTA_MANIFEST_URL=""
+          if [ -n "${ADHOC_P12_B64:-}" ] && [ -n "${ADHOC_PROFILE_B64:-}" ]; then
+            echo "=== Signing OTA Ad-Hoc IPA ==="
+            KEYCHAIN_PATH="$RUNNER_TEMP/zsound-adhoc.keychain-db"
+            KEYCHAIN_PASS="zsound-ci-temp"
+            P12_PATH="$RUNNER_TEMP/adhoc.p12"
+            PROF_PATH="$RUNNER_TEMP/adhoc.mobileprovision"
+
+            echo "$ADHOC_P12_B64" | base64 --decode > "$P12_PATH"
+            echo "$ADHOC_PROFILE_B64" | base64 --decode > "$PROF_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "${ADHOC_P12_PASS:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -n 1 | sed -n 's/.*"\(.*\)".*/\1/p')"
+            if [ -z "$IDENTITY" ]; then
+              echo "::error::Aucune identité de signature valide trouvée dans IOS_ADHOC_P12_BASE64."
+              exit 1
+            fi
+
+            security cms -D -i "$PROF_PATH" > "$RUNNER_TEMP/profile.plist"
+            /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$RUNNER_TEMP/profile.plist" > "$RUNNER_TEMP/entitlements.plist"
+
+            rm -rf Payload-OTA
+            cp -R Payload Payload-OTA
+            cp "$PROF_PATH" Payload-OTA/Zsound.app/embedded.mobileprovision
+            rm -rf Payload-OTA/Zsound.app/_CodeSignature
+            codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN_PATH" --entitlements "$RUNNER_TEMP/entitlements.plist" --timestamp=none Payload-OTA/Zsound.app
+            (cd Payload-OTA/.. && zip -qr Zsound-ota.ipa Payload-OTA)
+            # Repack under Payload/ inside Zsound-ota.ipa
+            rm -f Zsound-ota.ipa
+            mkdir -p "$RUNNER_TEMP/ota_zip/Payload"
+            cp -R Payload-OTA/Zsound.app "$RUNNER_TEMP/ota_zip/Payload/Zsound.app"
+            (cd "$RUNNER_TEMP/ota_zip" && zip -qr "$GITHUB_WORKSPACE/Zsound-ota.ipa" Payload)
+            cp Zsound-ota.ipa release_files/Zsound-ota.ipa
+
+            mkdir -p ota
+            cat > ota/manifest.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>https://github.com/2dekur/zsmobile/releases/download/${TAG}/Zsound-ota.ipa</string>
+        </dict>
+        <dict>
+          <key>kind</key>
+          <string>display-image</string>
+          <key>url</key>
+          <string>https://raw.githubusercontent.com/2dekur/zsmobile/main/icon-512.png</string>
+        </dict>
+        <dict>
+          <key>kind</key>
+          <string>full-size-image</string>
+          <key>url</key>
+          <string>https://raw.githubusercontent.com/2dekur/zsmobile/main/icon-512.png</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>app.zsound.proto</string>
+        <key>bundle-version</key>
+        <string>${VERSION}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>Zsound</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+            OTA_MANIFEST_URL="https://raw.githubusercontent.com/2dekur/zsmobile/main/ota/manifest.plist"
+            security delete-keychain "$KEYCHAIN_PATH" || true
+            rm -f "$P12_PATH" "$PROF_PATH"
+          fi
 
           SIZE="$(stat -f%z Zsound.ipa)"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -163,6 +260,7 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "date=${TODAY}" >> "$GITHUB_OUTPUT"
           echo "size=${SIZE}" >> "$GITHUB_OUTPUT"
+          echo "ota_manifest_url=${OTA_MANIFEST_URL}" >> "$GITHUB_OUTPUT"
           {
             echo "notes<<EOF_ZSOUND_NOTES"
             printf '%s\n' "${NOTES}"
@@ -172,7 +270,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Zsound-ipa
-          path: Zsound.ipa
+          path: release_files/*
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -180,7 +278,7 @@ jobs:
           tag_name: ${{ steps.build.outputs.tag }}
           name: Zsound iOS ${{ steps.build.outputs.version }}
           body: ${{ steps.build.outputs.notes }}
-          files: Zsound.ipa
+          files: release_files/*
           make_latest: true
           prerelease: false
 
@@ -192,6 +290,7 @@ jobs:
           DATE: ${{ steps.build.outputs.date }}
           SIZE: ${{ steps.build.outputs.size }}
           NOTES: ${{ steps.build.outputs.notes }}
+          OTA_MANIFEST_URL: ${{ steps.build.outputs.ota_manifest_url }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -201,6 +300,7 @@ jobs:
 
           version = os.environ["VERSION"]
           tag = os.environ["TAG"]
+          ota = os.environ.get("OTA_MANIFEST_URL", "").strip()
           entry = {
               "version": version,
               "buildVersion": os.environ["BUILD"],
@@ -210,6 +310,8 @@ jobs:
               "size": int(os.environ["SIZE"]),
               "minOSVersion": "16.0",
           }
+          if ota:
+              entry["otaManifestURL"] = ota
 
           data["sourceURL"] = "https://raw.githubusercontent.com/2dekur/zsmobile/main/source.json"
           app = data["apps"][0]
@@ -220,6 +322,8 @@ jobs:
           app["versionDescription"] = os.environ["NOTES"]
           app["downloadURL"] = entry["downloadURL"]
           app["size"] = entry["size"]
+          if ota:
+              app["otaManifestURL"] = ota
           app.setdefault("screenshotURLs", [])
           app.setdefault("permissions", [])
 
@@ -234,6 +338,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add source.json ios/Info.plist
+          if [ -f ota/manifest.plist ]; then
+            git add ota/manifest.plist
+          fi
           git commit -m "chore(ios): release v${VERSION} in source.json [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main

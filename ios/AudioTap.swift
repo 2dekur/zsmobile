@@ -8,6 +8,7 @@ struct AudioDSPConfig: Sendable {
     var bandsDb: [Double] = [0, 0, 0, 0, 0, 0]
     var bassBoostDb: Double = 0
     var monoAudio: Bool = false
+    var zsHiFiEnhancer: Bool = false
     var version: UInt64 = 0
 }
 
@@ -69,13 +70,20 @@ private func zsTapProcess(
 
     let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     let cfg = ctx.dsp.snapshot()
-    if !cfg.eqEnabled && !cfg.monoAudio {
+    let activeEQ = cfg.eqEnabled || cfg.zsHiFiEnhancer
+    if !activeEQ && !cfg.monoAudio {
         return
     }
 
     if cfg.version != ctx.cachedVersion {
-        ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: cfg.bandsDb, bassBoostDb: cfg.bassBoostDb, sampleRate: ctx.sampleRate)
-        ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: cfg.bandsDb, bassBoostDb: cfg.bassBoostDb)
+        let baseBands = cfg.eqEnabled ? cfg.bandsDb : [0, 0, 0, 0, 0, 0]
+        let hifiCurve: [Double] = cfg.zsHiFiEnhancer ? [0.8, 0.3, 0.0, 0.0, 0.6, 1.4] : [0, 0, 0, 0, 0, 0]
+        let mergedBands = (0..<6).map { idx in
+            (idx < baseBands.count ? baseBands[idx] : 0.0) + hifiCurve[idx]
+        }
+        let bass = cfg.eqEnabled ? cfg.bassBoostDb : 0.0
+        ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: mergedBands, bassBoostDb: bass, sampleRate: ctx.sampleRate)
+        ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: mergedBands, bassBoostDb: bass)
         ctx.cachedVersion = cfg.version
     }
 
@@ -93,7 +101,7 @@ private func zsTapProcess(
             frameCount: frames,
             coeffs: ctx.coeffs,
             preamp: ctx.preamp,
-            eqEnabled: cfg.eqEnabled,
+            eqEnabled: activeEQ,
             mono: cfg.monoAudio,
             stateL: &ctx.stateL,
             stateR: &ctx.stateR
@@ -108,7 +116,7 @@ private func zsTapProcess(
                 frameCount: frames,
                 coeffs: ctx.coeffs,
                 preamp: ctx.preamp,
-                eqEnabled: cfg.eqEnabled,
+                eqEnabled: activeEQ,
                 mono: false,
                 stateL: &ctx.stateL,
                 stateR: &ctx.stateR
@@ -124,7 +132,7 @@ private func zsTapProcess(
                     l = m
                     r = m
                 }
-                if cfg.eqEnabled {
+                if activeEQ {
                     l = ctx.stateL.process(l * ctx.preamp, coeffs: ctx.coeffs)
                     r = ctx.stateR.process(r * ctx.preamp, coeffs: ctx.coeffs)
                 }
@@ -144,6 +152,14 @@ final class LiveAudioDSP: @unchecked Sendable {
             cfg.bandsDb = bandsDb
             cfg.bassBoostDb = bassBoostDb
             cfg.monoAudio = monoAudio
+            cfg.version &+= 1
+        }
+    }
+
+    func updateHiFiEnhancer(_ enabled: Bool) {
+        lock.withLock { cfg in
+            guard cfg.zsHiFiEnhancer != enabled else { return }
+            cfg.zsHiFiEnhancer = enabled
             cfg.version &+= 1
         }
     }

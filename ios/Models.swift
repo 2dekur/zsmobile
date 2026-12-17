@@ -459,10 +459,10 @@ enum AudioQuality: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var spec: String {
         switch self {
-        case .auto: return "S'adapte au réseau (Wi-Fi / cellulaire)"
-        case .low: return "AAC ~48 kbps · Données réduites"
-        case .normal: return "AAC 128 kbps · Équilibré"
-        case .zs: return "AAC max 128–256 kbps · Meilleur flux"
+        case .auto: return "~22–70 Mo/h · S'adapte au réseau (Wi-Fi / 4G-5G)"
+        case .low: return "~22 Mo/h · AAC ~48 kbps (données réduites)"
+        case .normal: return "~58 Mo/h · AAC 128 kbps (équilibré)"
+        case .zs: return "~60–115 Mo/h · AAC max + Mastering ZS Hi-Fi"
         }
     }
 }

@@ -677,7 +677,7 @@ enum YouTube {
             if let near = formats.min(by: { abs($0.kbps - 128) < abs($1.kbps - 128) }) { return (near, .normal) }
         case .zs, .auto:
             if let f = formats.first(where: { $0.itag == 141 }) { return (f, .zs) }
-            if let maxF = formats.max(by: { $0.kbps < $1.kbps }) { return (maxF, .zs) }
+            if let maxF = formats.max(by: { ($0.kbps, $0.sampleRate) < ($1.kbps, $1.sampleRate) }) { return (maxF, .zs) }
         }
         return formats.first.map { ($0, effective) }
     }

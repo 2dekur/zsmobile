@@ -463,8 +463,22 @@ struct FullPlayerView: View {
                                     .overlay(Capsule().strokeBorder(p.accentLight.opacity(0.28), lineWidth: 0.7))
                                 }
 
-                                Button {
-                                    cyclePlaybackSpeed()
+                                Menu {
+                                    ForEach([0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0], id: \.self) { spd in
+                                        let active = abs(library.playbackSpeed - spd) < 0.01
+                                        Button {
+                                            Haptics.selection()
+                                            library.playbackSpeed = spd
+                                            player.applyPlaybackSpeed()
+                                            player.showToast("Vitesse : \(speedLabel(spd))")
+                                        } label: {
+                                            if active {
+                                                Label(spd == 1.0 ? "1× (Normal)" : speedLabel(spd), systemImage: "checkmark")
+                                            } else {
+                                                Text(spd == 1.0 ? "1× (Normal)" : speedLabel(spd))
+                                            }
+                                        }
+                                    }
                                 } label: {
                                     Text(speedLabel(library.playbackSpeed))
                                         .font(.system(size: 11.5, weight: .bold).monospacedDigit())
@@ -720,16 +734,6 @@ struct FullPlayerView: View {
             return String(format: "%.2f×", speed)
         }
         return String(format: "%.2g×", speed)
-    }
-
-    private func cyclePlaybackSpeed() {
-        let steps: [Double] = [1.0, 1.15, 1.25, 1.5, 0.75, 0.85]
-        let curIdx = steps.enumerated().min(by: { abs($0.element - library.playbackSpeed) < abs($1.element - library.playbackSpeed) })?.offset ?? 0
-        let nextSpeed = steps[(curIdx + 1) % steps.count]
-        Haptics.selection()
-        library.playbackSpeed = nextSpeed
-        player.applyPlaybackSpeed()
-        player.showToast("Vitesse : \(speedLabel(nextSpeed))")
     }
 
     private func loadLyrics(for track: Track) async {

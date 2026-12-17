@@ -94,6 +94,7 @@ final class PlayerEngine: ObservableObject {
     private var crossfadeDuration: Double = 0
     private var isCrossfading = false
     private var activeLoudnessDb: Double?
+    private var outgoingLoudnessDb: Double?
     private var activeAuthoritativeDuration: Double?
     private var standbyTrack: Track?
     private var standbyIndex: Int?
@@ -140,6 +141,7 @@ final class PlayerEngine: ObservableObject {
             bassBoostDb: library.bassBoostDb,
             monoAudio: library.monoAudio
         )
+        dsp.updateHiFiEnhancer(streamMeta?.effectiveQuality == .zs)
     }
 
     func applyPlaybackSpeed() {
@@ -154,6 +156,8 @@ final class PlayerEngine: ObservableObject {
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
+        try? session.setPreferredSampleRate(48000)
+        try? session.setPreferredIOBufferDuration(0.005)
     }
 
     private func configureRemoteCommands() {
@@ -430,6 +434,7 @@ final class PlayerEngine: ObservableObject {
                             self.seek(to: resumeAt)
                         }
                         self.updateLockScreen()
+                        self.triggerProactivePreload()
                         Task { [weak self, weak item] in
                             guard let self, let item else { return }
                             let rawTime = try? await item.asset.load(.duration)
@@ -481,6 +486,7 @@ final class PlayerEngine: ObservableObject {
                 loudnessDb: resolved.loudnessDb,
                 networkLabel: networkLabel
             )
+            dsp.updateHiFiEnhancer(effective == .zs)
             setPlaying(true)
             fetchLockScreenArtwork(for: track)
         } catch {
@@ -548,7 +554,6 @@ final class PlayerEngine: ObservableObject {
         if manual { Haptics.light() }
         if isCrossfading {
             finishCrossfade()
-            return
         }
         if manual, let cur = current, (isPlaying || listenedSeconds > 0), currentTime < 30.0 {
             library.recordSkip(track: cur)
@@ -561,10 +566,21 @@ final class PlayerEngine: ObservableObject {
                 rerankUpcomingQueue()
             }
         }
-        if queue.indices.contains(index + 1) {
-            playAt(index + 1)
+        let targetIdx: Int? = if queue.indices.contains(index + 1) {
+            index + 1
         } else if repeatMode == .all, !queue.isEmpty {
-            playAt(0)
+            0
+        } else {
+            nil
+        }
+        if let targetIdx {
+            if standbyIndex == targetIdx,
+               standbyTrack?.id == queue[targetIdx].id,
+               standbyPlayer.currentItem?.status == .readyToPlay {
+                promoteStandbyInstant()
+                return
+            }
+            playAt(targetIdx)
         } else if library.autoplay, repeatMode == .off, let cur = current {
             Task { await loadRadioAndContinue(from: cur) }
         } else {
@@ -760,7 +776,6 @@ final class PlayerEngine: ObservableObject {
     private func handleTrackEnded() {
         if isCrossfading {
             finishCrossfade()
-            return
         }
         if sleepAtEndOfTrack {
             sleepAtEndOfTrack = false
@@ -914,8 +929,23 @@ final class PlayerEngine: ObservableObject {
         standbyStreamMeta = nil
         standbyLoudnessDb = nil
         standbyAuthoritativeDuration = nil
+        outgoingLoudnessDb = nil
         isCrossfading = false
         activePlayer.volume = targetGain(for: activeLoudnessDb)
+    }
+
+    private func triggerProactivePreload() {
+        guard !isCrossfading else { return }
+        if !queue.indices.contains(index + 1) {
+            topUpRadioIfNeeded()
+        }
+        if let nextIdx = nextCrossfadeIndex(),
+           library.preloadNext,
+           !(isCellular && library.dataSaver),
+           standbyIndex != nextIdx {
+            prepareStandbyDeck(for: nextIdx)
+        }
+        prefetchUpcoming(count: 2)
     }
 
     private func prepareStandbyDeck(for nextIdx: Int) {
@@ -997,16 +1027,71 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func beginCrossfade(remaining: Double) {
-        guard !isCrossfading, let nextIdx = standbyIndex, standbyTrack != nil else { return }
-        guard queue.indices.contains(nextIdx) else {
-            cancelCrossfade()
+        guard !isCrossfading, let nextIdx = standbyIndex, let nextTrack = standbyTrack, queue.indices.contains(nextIdx) else {
+            if isCrossfading == false && standbyIndex != nil { cancelCrossfade() }
             return
         }
+
+        // Immediately switch UI & clock to the incoming track (Spotify-style crossfade UX)
+        commitListen()
+        if let obs = timeObserver {
+            activePlayer.removeTimeObserver(obs)
+            timeObserver = nil
+        }
+
         isCrossfading = true
         crossfadeDuration = min(library.crossfadeSeconds, max(0.5, remaining))
         crossfadeStart = Date()
+
+        standbyStatusWatch = nil
+        standbyLoadTask?.cancel()
+        standbyLoadTask = nil
+
         standbyPlayer.volume = 0
         standbyPlayer.playImmediately(atRate: Float(library.playbackSpeed))
+        swap(&activePlayer, &standbyPlayer)
+
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        timeObserver = activePlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            Task { @MainActor in self?.tickTime(time.seconds) }
+        }
+
+        outgoingLoudnessDb = activeLoudnessDb
+        activeLoudnessDb = standbyLoudnessDb
+        activeAuthoritativeDuration = standbyAuthoritativeDuration
+
+        index = nextIdx
+        current = nextTrack
+        listenedTrack = nextTrack
+        listenedSeconds = 0
+        loadedTrackId = nextTrack.id
+        streamMeta = standbyStreamMeta
+        dsp.updateHiFiEnhancer(streamMeta?.effectiveQuality == .zs)
+        currentTime = max(0, activePlayer.currentTime().seconds.isFinite ? activePlayer.currentTime().seconds : 0)
+        duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
+        lastSecondCounted = Int(currentTime)
+        isLoading = false
+        isPlaying = true
+        currentArtworkImage = nil
+        session.playedIds.insert(nextTrack.id)
+        let pa = ZSAlgorithm.primaryArtist(nextTrack)
+        if !pa.isEmpty {
+            session.seedArtists = ([pa] + session.seedArtists.filter { $0 != pa }).prefix(4).map { $0 }
+        }
+
+        standbyTrack = nil
+        standbyIndex = nil
+        standbyStreamMeta = nil
+        standbyLoudnessDb = nil
+        standbyAuthoritativeDuration = nil
+
+        library.recordTrackPlay(nextTrack)
+        saveSession()
+        updateLockScreen()
+        fetchLockScreenArtwork(for: nextTrack)
+        if !isBuildingMix {
+            topUpRadioIfNeeded()
+        }
 
         crossfadeTimer?.invalidate()
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
@@ -1021,8 +1106,9 @@ final class PlayerEngine: ObservableObject {
         let dur = max(0.5, crossfadeDuration > 0 ? crossfadeDuration : library.crossfadeSeconds)
         let t = min(1.0, Date().timeIntervalSince(start) / dur)
         let (outG, inG) = ZSEqualizerDSP.equalPowerCrossfade(progress: t)
-        activePlayer.volume = outG * targetGain(for: activeLoudnessDb)
-        standbyPlayer.volume = inG * targetGain(for: standbyLoudnessDb)
+        // activePlayer = incoming track (fade-in), standbyPlayer = outgoing track (fade-out)
+        standbyPlayer.volume = outG * targetGain(for: outgoingLoudnessDb)
+        activePlayer.volume = inG * targetGain(for: activeLoudnessDb)
         if t >= 1.0 {
             finishCrossfade()
         }
@@ -1034,12 +1120,15 @@ final class PlayerEngine: ObservableObject {
         crossfadeStart = nil
         crossfadeDuration = 0
         isCrossfading = false
+        outgoingLoudnessDb = nil
+        standbyPlayer.pause()
+        standbyPlayer.replaceCurrentItem(with: nil)
+        activePlayer.volume = targetGain(for: activeLoudnessDb)
+        triggerProactivePreload()
+    }
 
-        guard let nextIdx = standbyIndex, let nextTrack = standbyTrack, queue.indices.contains(nextIdx) else {
-            cancelCrossfade()
-            return
-        }
-
+    private func promoteStandbyInstant() {
+        guard let nextIdx = standbyIndex, let nextTrack = standbyTrack, queue.indices.contains(nextIdx) else { return }
         commitListen()
         if let obs = timeObserver {
             activePlayer.removeTimeObserver(obs)
@@ -1047,6 +1136,9 @@ final class PlayerEngine: ObservableObject {
         }
         activePlayer.pause()
         activePlayer.replaceCurrentItem(with: nil)
+        standbyStatusWatch = nil
+        standbyLoadTask?.cancel()
+        standbyLoadTask = nil
 
         swap(&activePlayer, &standbyPlayer)
 
@@ -1058,7 +1150,7 @@ final class PlayerEngine: ObservableObject {
         activeLoudnessDb = standbyLoudnessDb
         activeAuthoritativeDuration = standbyAuthoritativeDuration
         activePlayer.volume = targetGain(for: activeLoudnessDb)
-        activePlayer.rate = Float(library.playbackSpeed)
+        activePlayer.playImmediately(atRate: Float(library.playbackSpeed))
 
         index = nextIdx
         current = nextTrack
@@ -1066,9 +1158,12 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
-        currentTime = max(0, activePlayer.currentTime().seconds.isFinite ? activePlayer.currentTime().seconds : 0)
+        dsp.updateHiFiEnhancer(streamMeta?.effectiveQuality == .zs)
+        currentTime = 0
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
-        lastSecondCounted = Int(currentTime)
+        lastSecondCounted = 0
+        isLoading = false
+        isPlaying = true
         currentArtworkImage = nil
         session.playedIds.insert(nextTrack.id)
         let pa = ZSAlgorithm.primaryArtist(nextTrack)
@@ -1081,15 +1176,12 @@ final class PlayerEngine: ObservableObject {
         standbyStreamMeta = nil
         standbyLoudnessDb = nil
         standbyAuthoritativeDuration = nil
-        standbyStatusWatch = nil
 
         library.recordTrackPlay(nextTrack)
         saveSession()
         updateLockScreen()
         fetchLockScreenArtwork(for: nextTrack)
-        if !isBuildingMix {
-            topUpRadioIfNeeded()
-        }
+        triggerProactivePreload()
     }
 
     private func resolveCached(videoId: String) async throws -> ResolvedStream {
@@ -1118,6 +1210,10 @@ final class PlayerEngine: ObservableObject {
             let upcoming = queue[idx]
             Task {
                 _ = try? await resolveCached(videoId: upcoming.id)
+                let thumb = sizedThumb(upcoming.thumbnail, px: 544)
+                if !thumb.isEmpty {
+                    _ = await ImageLoader.shared.load(thumb)
+                }
             }
         }
     }

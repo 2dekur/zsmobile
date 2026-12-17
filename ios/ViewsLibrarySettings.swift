@@ -351,6 +351,7 @@ struct SettingsView: View {
     @State private var latestRemoteVersion: String? = nil
     @State private var latestRemoteBuild: String? = nil
     @State private var latestDownloadURL: String? = nil
+    @State private var otaManifestURL: String? = nil
     @State private var isCheckingUpdate = false
     @State private var updateAvailable = false
 
@@ -904,14 +905,14 @@ struct SettingsView: View {
                                 Text("Version \(appVersion) (build \(appBuild))")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(p.accentLight)
-                                Text("Lecteur audio · Paroles synchronisées")
+                                Text("Audio & Paroles ZS")
                                     .font(.system(size: 12))
                                     .foregroundColor(p.textMuted)
 #else
-                                Text("Version \(appVersion) (build \(appBuild)) · AltStore")
+                                Text("Version \(appVersion) (build \(appBuild))")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(p.accentLight)
-                                Text("Audio direct YouTube Music · Paroles LRCLIB")
+                                Text("Audio & Paroles ZS")
                                     .font(.system(size: 12))
                                     .foregroundColor(p.textMuted)
 #endif
@@ -919,29 +920,6 @@ struct SettingsView: View {
                             Spacer()
                         }
                         .padding(16)
-
-#if !TESTFLIGHT
-                        Divider().background(p.edge)
-
-                        if let url = URL(string: "https://github.com/2dekur/zsmobile") {
-                            Link(destination: url) {
-                                HStack {
-                                    Text("Code source sur GitHub")
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundColor(p.textPrimary)
-                                    Spacer()
-                                    Text("2dekur/zsmobile")
-                                        .font(.system(size: 13))
-                                        .foregroundColor(p.accentLight)
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(p.textMuted)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
-                            }
-                        }
-#endif
                     }
                 }
                 .padding(.bottom, player.current != nil ? 142 : 84)
@@ -1158,7 +1136,7 @@ struct SettingsView: View {
 
 #if !TESTFLIGHT
     private func updatesGroup(p: ZSPalette) -> some View {
-        settingsGroup(title: "Mises à jour AltStore", p: p) {
+        settingsGroup(title: "Mises à jour", p: p) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     Image(systemName: updateAvailable ? "arrow.down.circle.fill" : "checkmark.seal.fill")
@@ -1193,13 +1171,36 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
+            if let ota = otaManifestURL, !ota.isEmpty {
+                Divider().background(p.edge)
+                Button {
+                    installViaOTA(manifestURL: ota)
+                } label: {
+                    HStack {
+                        Label(
+                            updateAvailable ? "Installer v\(latestRemoteVersion ?? "") (Sans PC)" : "Réinstaller via OTA (Sans PC)",
+                            systemImage: "icloud.and.arrow.down.fill"
+                        )
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(updateAvailable ? .green : p.accentLight)
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(p.textMuted)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+            }
+
             Divider().background(p.edge)
 
             Button {
-                openSourceURL(scheme: "altstore://source?url=")
+                openSourceURL(scheme: "sidestore://source?url=")
             } label: {
                 HStack {
-                    Label("Ajouter la source dans AltStore", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                    Label("Ajouter la source dans SideStore (Sans PC)", systemImage: "arrow.triangle.2.circlepath.circle.fill")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(p.accentLight)
                     Spacer()
@@ -1215,12 +1216,10 @@ struct SettingsView: View {
             Divider().background(p.edge)
 
             Button {
-                if let url = URL(string: "altstore://") {
-                    UIApplication.shared.open(url)
-                }
+                openSourceURL(scheme: "altstore://source?url=")
             } label: {
                 HStack {
-                    Label("Ouvrir AltStore", systemImage: "square.and.arrow.down")
+                    Label("Ajouter la source dans AltStore", systemImage: "square.and.arrow.down")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(p.textPrimary)
                     Spacer()
@@ -1277,6 +1276,15 @@ struct SettingsView: View {
         }
     }
 
+    private func installViaOTA(manifestURL: String) {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encoded = manifestURL.addingPercentEncoding(withAllowedCharacters: allowed) ?? manifestURL
+        if let url = URL(string: "itms-services://?action=download-manifest&url=\(encoded)") {
+            Haptics.medium()
+            UIApplication.shared.open(url)
+        }
+    }
+
     private func checkForUpdates() async {
         guard let url = URL(string: sourceURLString) else { return }
         isCheckingUpdate = true
@@ -1299,11 +1307,16 @@ struct SettingsView: View {
             latestRemoteVersion = remoteVer
             latestRemoteBuild = remoteBuild
             latestDownloadURL = latest["downloadURL"] as? String
+            otaManifestURL = (latest["otaManifestURL"] as? String) ?? (firstApp["otaManifestURL"] as? String)
 
             let newer = isVersion(remoteVer, remoteBuild: remoteBuild, newerThan: appVersion, localBuild: appBuild)
             updateAvailable = newer
             if newer {
-                updateStatus = "Ouvre AltStore pour installer la v\(remoteVer) (actuelle : v\(appVersion))"
+                if otaManifestURL != nil {
+                    updateStatus = "Mise à jour v\(remoteVer) prête à installer en 1 clic (Sans PC)"
+                } else {
+                    updateStatus = "Mise à jour v\(remoteVer) prête (SideStore / AltStore)"
+                }
             } else {
                 updateStatus = "À jour · v\(appVersion) (build \(appBuild))"
             }
