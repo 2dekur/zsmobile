@@ -224,10 +224,14 @@ struct MiniPlayerBar: View {
                         nav.fullPlayerPresented = true
                     }
                 } label: {
-                    HStack(spacing: 10) {
-                        CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 140), cornerRadius: 8)
-                            .id(track.id)
-                            .frame(width: 42, height: 42)
+                    HStack(spacing: 12) {
+                        CachedAsyncImage(
+                            urlString: sizedThumb(track.thumbnail, px: 140),
+                            cornerRadius: 8,
+                            fallbackURLString: sizedThumb(track.thumbnail, px: 340)
+                        )
+                        .id(track.id)
+                        .frame(width: 40, height: 40)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(track.title)
@@ -260,9 +264,9 @@ struct MiniPlayerBar: View {
                     player.showToast(nowLiked ? "Ajouté aux titres likés" : "Retiré des titres likés")
                 } label: {
                     Image(systemName: liked ? "heart.fill" : "heart")
-                        .font(.system(size: 19, weight: .medium))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundColor(liked ? p.accentLight : p.textSecondary)
-                        .frame(width: 40, height: 44)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressScaleStyle(scale: 0.88))
@@ -270,23 +274,22 @@ struct MiniPlayerBar: View {
                 Button {
                     player.togglePlayPause()
                 } label: {
-                    Group {
-                        if player.isLoading {
-                            ProgressView()
-                                .progressViewStyle(.circular)
-                                .tint(p.textPrimary)
+                    ZStack {
+                        let glyph = Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundColor(p.textPrimary)
+                        if #available(iOS 17.0, *) {
+                            glyph.contentTransition(.symbolEffect(.replace))
                         } else {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundColor(p.textPrimary)
+                            glyph
                         }
                     }
-                    .frame(width: 42, height: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressScaleStyle(scale: 0.88))
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(height: 56)
 
             // Top razor progress indicator (isolated so only this 2pt bar re-renders on clock ticks)
@@ -381,7 +384,7 @@ struct FullPlayerView: View {
 
                         Spacer(minLength: 8)
 
-                        // Center Stage: Cover Art <-> Synced Lyrics
+                        // Center Stage: Synchronized Swipeable Artwork <-> Synced Lyrics
                         ZStack {
                             if showLyrics {
                                 FullPlayerLyricsContainer(
@@ -389,31 +392,35 @@ struct FullPlayerView: View {
                                     isLoading: lyricsLoading,
                                     onSeek: { player.seek(to: $0) }
                                 )
-                                .transition(.opacity)
+                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
                             } else {
-                                CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 720), cornerRadius: 16)
-                                    .id(track.id)
-                                    .frame(width: artSide, height: artSide)
-                                    .scaleEffect(player.isPlaying ? 1.0 : 0.89)
-                                    .shadow(color: .black.opacity(0.55), radius: 26, y: 14)
-                                    .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
-                                    .transition(.opacity)
+                                FullPlayerArtworkStage(
+                                    track: track,
+                                    artSide: artSide,
+                                    isPlaying: player.isPlaying,
+                                    direction: player.trackChangeDirection,
+                                    onNext: { player.next() },
+                                    onPrevious: { player.previous() }
+                                )
+                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: max(artSide + 12, 210))
+                        .frame(height: max(artSide + 16, 216))
                         .padding(.horizontal, 20)
 
-                        Spacer(minLength: 10)
+                        Spacer(minLength: 8)
 
                         // Metadata + Like + Audio Quality Pill
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .center, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(track.title)
-                                        .font(.system(size: 21, weight: .heavy))
-                                        .foregroundColor(p.textPrimary)
-                                        .lineLimit(1)
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    MarqueeText(
+                                        text: track.title,
+                                        font: .system(size: 21, weight: .heavy),
+                                        color: p.textPrimary
+                                    )
+                                    .id("marquee-\(track.id)")
 
                                     Button {
                                         Haptics.light()
@@ -507,96 +514,26 @@ struct FullPlayerView: View {
                         .padding(.horizontal, 20)
                         .padding(.top, 12)
 
-                        // Main Transport Controls
-                        HStack {
-                            Button {
-                                player.toggleShuffle()
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: "shuffle")
-                                        .font(.system(size: 20, weight: .semibold))
-                                        .foregroundColor(player.shuffle ? p.accentLight : p.textMuted)
-                                    Circle()
-                                        .fill(p.accentLight)
-                                        .frame(width: 4, height: 4)
-                                        .opacity(player.shuffle ? 1 : 0)
-                                }
-                                .frame(width: 44, height: 44)
-                            }
-
-                            Spacer()
-
-                            Button {
-                                player.previous()
-                            } label: {
-                                Image(systemName: "backward.fill")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(p.textPrimary)
-                                    .frame(width: 52, height: 52)
-                            }
-                            .buttonStyle(PressScaleStyle(scale: 0.90))
-
-                            Spacer()
-
-                            Button {
-                                player.togglePlayPause()
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(p.textPrimary)
-                                        .frame(width: 68, height: 68)
-                                        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
-                                    if player.isLoading {
-                                        ProgressView()
-                                            .progressViewStyle(.circular)
-                                            .tint(p.bg)
-                                    } else {
-                                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                            .font(.system(size: 26, weight: .bold))
-                                            .foregroundColor(p.bg)
-                                            .offset(x: player.isPlaying ? 0 : 2)
-                                    }
-                                }
-                            }
-                            .buttonStyle(PressScaleStyle(scale: 0.92))
-
-                            Spacer()
-
-                            Button {
-                                player.next()
-                            } label: {
-                                Image(systemName: "forward.fill")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(p.textPrimary)
-                                    .frame(width: 52, height: 52)
-                            }
-                            .buttonStyle(PressScaleStyle(scale: 0.90))
-
-                            Spacer()
-
-                            Button {
-                                player.cycleRepeat()
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                                        .font(.system(size: 20, weight: .semibold))
-                                        .foregroundColor(player.repeatMode != .off ? p.accentLight : p.textMuted)
-                                    Circle()
-                                        .fill(p.accentLight)
-                                        .frame(width: 4, height: 4)
-                                        .opacity(player.repeatMode != .off ? 1 : 0)
-                                }
-                                .frame(width: 44, height: 44)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
+                        // Main Transport Controls (isolated subview with 48pt+ hit targets & spring physics)
+                        FullPlayerTransportBar(
+                            isPlaying: player.isPlaying,
+                            isBuffering: player.isBuffering && player.isLoading,
+                            shuffle: player.shuffle,
+                            repeatMode: player.repeatMode,
+                            onToggleShuffle: { player.toggleShuffle() },
+                            onPrevious: { player.previous() },
+                            onTogglePlayPause: { player.togglePlayPause() },
+                            onNext: { player.next() },
+                            onCycleRepeat: { player.cycleRepeat() }
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
 
                         // Bottom Action Bar: Lyrics, Equalizer, AirPlay, Sleep Timer, Queue
                         HStack {
                             Button {
                                 Haptics.light()
-                                withAnimation(.easeInOut(duration: 0.22)) {
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
                                     showLyrics.toggle()
                                 }
                                 if showLyrics { Task { await loadLyrics(for: track) } }
@@ -690,20 +627,25 @@ struct FullPlayerView: View {
                 .ignoresSafeArea()
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: min(36, max(0, dismissOffsetY * 0.18)), style: .continuous))
+        .scaleEffect(1.0 - min(0.04, max(0, dismissOffsetY) / 3500.0))
         .offset(y: dismissOffsetY)
         .gesture(
-            DragGesture(minimumDistance: 24)
+            DragGesture(minimumDistance: 20)
                 .onChanged { value in
                     if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) {
                         dismissOffsetY = value.translation.height
                     }
                 }
                 .onEnded { value in
-                    if value.translation.height > 130 {
-                        nav.fullPlayerPresented = false
-                        dismissOffsetY = 0
+                    if value.translation.height > 110 || value.predictedEndTranslation.height > 200 {
+                        Haptics.light()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                            nav.fullPlayerPresented = false
+                            dismissOffsetY = 0
+                        }
                     } else {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
                             dismissOffsetY = 0
                         }
                     }
@@ -759,6 +701,230 @@ struct FullPlayerView: View {
             lyrics = res
         }
         lyricsLoading = false
+    }
+}
+
+// MARK: - Full Player Artwork Stage & Transport Controls (Extracted for Zero Re-renders)
+
+private struct FullPlayerArtworkStage: View {
+    let track: Track
+    let artSide: CGFloat
+    let isPlaying: Bool
+    let direction: Int
+    let onNext: () -> Void
+    let onPrevious: () -> Void
+
+    @State private var dragX: CGFloat = 0
+
+    var body: some View {
+        let insertionEdge: Edge = direction >= 0 ? .trailing : .leading
+        let removalEdge: Edge = direction >= 0 ? .leading : .trailing
+
+        ZStack {
+            CachedAsyncImage(
+                urlString: sizedThumb(track.thumbnail, px: 720),
+                cornerRadius: 16,
+                fallbackURLString: sizedThumb(track.thumbnail, px: 140),
+                keepPreviousImage: false
+            )
+            .id(track.id)
+            .frame(width: artSide, height: artSide)
+            .scaleEffect(isPlaying ? 1.0 : 0.90)
+            .shadow(color: .black.opacity(0.55), radius: 26, y: 14)
+            .animation(.spring(response: 0.42, dampingFraction: 0.76), value: isPlaying)
+            .transition(
+                .asymmetric(
+                    insertion: .move(edge: insertionEdge)
+                        .combined(with: .scale(scale: 0.93))
+                        .combined(with: .opacity),
+                    removal: .move(edge: removalEdge)
+                        .combined(with: .scale(scale: 0.93))
+                        .combined(with: .opacity)
+                )
+            )
+        }
+        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: track.id)
+        .offset(x: dragX)
+        .rotationEffect(.degrees(Double(dragX) * 0.015))
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 16)
+                .onChanged { value in
+                    if abs(value.translation.width) > abs(value.translation.height) {
+                        dragX = value.translation.width * 0.55
+                    }
+                }
+                .onEnded { value in
+                    if value.translation.width < -58 {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                            dragX = 0
+                        }
+                        onNext()
+                    } else if value.translation.width > 58 {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                            dragX = 0
+                        }
+                        onPrevious()
+                    } else {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                            dragX = 0
+                        }
+                    }
+                }
+        )
+    }
+}
+
+private struct FullPlayerTransportBar: View {
+    let isPlaying: Bool
+    let isBuffering: Bool
+    let shuffle: Bool
+    let repeatMode: RepeatMode
+    let onToggleShuffle: () -> Void
+    let onPrevious: () -> Void
+    let onTogglePlayPause: () -> Void
+    let onNext: () -> Void
+    let onCycleRepeat: () -> Void
+
+    @EnvironmentObject private var theme: ThemeManager
+    @State private var prevNudge: CGFloat = 0
+    @State private var nextNudge: CGFloat = 0
+    @State private var bufferAngle: Double = 0
+
+    var body: some View {
+        let p = theme.palette
+        HStack {
+            // Shuffle (>= 48pt hit target)
+            Button {
+                onToggleShuffle()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(shuffle ? p.accentLight : p.textMuted)
+                    Circle()
+                        .fill(p.accentLight)
+                        .frame(width: 5, height: 5)
+                        .scaleEffect(shuffle ? 1.0 : 0.01)
+                        .opacity(shuffle ? 1 : 0)
+                        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: shuffle)
+                }
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.88))
+            .accessibilityLabel("Lecture aléatoire")
+
+            Spacer()
+
+            // Previous (>= 48pt hit target, left spring nudge)
+            Button {
+                prevNudge = -7
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.58)) {
+                    prevNudge = 0
+                }
+                onPrevious()
+            } label: {
+                Image(systemName: "backward.end.fill")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundColor(p.textPrimary)
+                    .offset(x: prevNudge)
+                    .frame(width: 56, height: 56)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.88))
+            .accessibilityLabel("Précédent")
+
+            Spacer()
+
+            // Central Play / Pause (72pt prominent button, contrast halo, 0.90 spring press, smooth morph)
+            Button {
+                onTogglePlayPause()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(p.textPrimary)
+                        .frame(width: 72, height: 72)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(p.accentLight.opacity(0.28), lineWidth: 1.5)
+                        )
+                        .shadow(color: p.accent.opacity(0.24), radius: 16, y: 5)
+                        .shadow(color: .black.opacity(0.40), radius: 14, y: 6)
+
+                    if isBuffering {
+                        Circle()
+                            .trim(from: 0, to: 0.28)
+                            .stroke(p.accent, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                            .frame(width: 78, height: 78)
+                            .rotationEffect(.degrees(bufferAngle))
+                            .onAppear {
+                                bufferAngle = 0
+                                withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
+                                    bufferAngle = 360
+                                }
+                            }
+                    }
+
+                    let glyph = Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundColor(p.bg)
+                        .offset(x: isPlaying ? 0 : 2)
+                    if #available(iOS 17.0, *) {
+                        glyph.contentTransition(.symbolEffect(.replace))
+                    } else {
+                        glyph
+                    }
+                }
+                .frame(width: 78, height: 78)
+                .contentShape(Circle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.90))
+            .accessibilityLabel(isPlaying ? "Pause" : "Lecture")
+
+            Spacer()
+
+            // Next (>= 48pt hit target, right spring nudge)
+            Button {
+                nextNudge = 7
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.58)) {
+                    nextNudge = 0
+                }
+                onNext()
+            } label: {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundColor(p.textPrimary)
+                    .offset(x: nextNudge)
+                    .frame(width: 56, height: 56)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.88))
+            .accessibilityLabel("Suivant")
+
+            Spacer()
+
+            // Repeat (>= 48pt hit target)
+            Button {
+                onCycleRepeat()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: repeatMode == .one ? "repeat.1" : "repeat")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(repeatMode != .off ? p.accentLight : p.textMuted)
+                    Circle()
+                        .fill(p.accentLight)
+                        .frame(width: 5, height: 5)
+                        .scaleEffect(repeatMode != .off ? 1.0 : 0.01)
+                        .opacity(repeatMode != .off ? 1 : 0)
+                        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: repeatMode)
+                }
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.88))
+            .accessibilityLabel("Répéter")
+        }
     }
 }
 

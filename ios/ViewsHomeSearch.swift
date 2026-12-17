@@ -312,7 +312,7 @@ struct HomeView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(0..<4, id: \.self) { _ in
-                                        ShimmerBox(cornerRadius: 11).frame(width: 146, height: 180)
+                                        ShimmerBox(cornerRadius: 12).frame(width: 148, height: 184)
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -730,11 +730,10 @@ struct SearchView: View {
                 Group {
                     switch searchPhase {
                     case .loading:
-                        VStack(spacing: 10) {
+                        VStack(spacing: 12) {
                             ForEach(0..<8, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(p.cardFill)
-                                    .frame(height: 54)
+                                ShimmerBox(cornerRadius: 12)
+                                    .frame(height: 56)
                                     .padding(.horizontal, 16)
                             }
                         }
@@ -1039,6 +1038,7 @@ struct SearchView: View {
                         .foregroundColor(p.textPrimary)
                     Spacer()
                     Button("Effacer tout") {
+                        Haptics.selection()
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                             library.clearSearches()
                         }

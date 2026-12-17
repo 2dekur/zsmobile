@@ -456,10 +456,10 @@ struct TrackCardView: View {
     var body: some View {
         let p = theme.palette
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .bottomTrailing) {
-                    CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 300), cornerRadius: 11)
-                        .frame(width: 146, height: 146)
+                    CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 300), cornerRadius: 12)
+                        .frame(width: 148, height: 148)
                         .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
                     if isCurrent {
                         ZStack {
@@ -479,7 +479,7 @@ struct TrackCardView: View {
                     .foregroundColor(p.textMuted)
                     .lineLimit(1)
             }
-            .frame(width: 146, alignment: .leading)
+            .frame(width: 148, alignment: .leading)
         }
         .buttonStyle(PressScaleStyle())
     }
@@ -495,17 +495,17 @@ struct CollectionCardView: View {
         let p = theme.palette
         let isArtist = item.kind == .artist
         Button(action: onTap) {
-            VStack(alignment: isArtist ? .center : .leading, spacing: 7) {
+            VStack(alignment: isArtist ? .center : .leading, spacing: 8) {
                 if item.isEditorialZS {
                     ZStack(alignment: .topLeading) {
                         CachedAsyncImage(
                             urlString: sizedThumb(item.thumbnail, px: 300),
-                            cornerRadius: 11,
+                            cornerRadius: 12,
                             isCircle: false
                         )
                         .scaleEffect(1.07)
-                        .frame(width: 146, height: 146)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .frame(width: 148, height: 148)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         RadialGradient(
                             colors: [Color.black.opacity(0.62), .clear],
@@ -513,20 +513,20 @@ struct CollectionCardView: View {
                             startRadius: 4,
                             endRadius: 52
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         ZsoundLogoMark(size: 26)
-                            .padding(7)
+                            .padding(8)
                     }
-                    .frame(width: 146, height: 146)
+                    .frame(width: 148, height: 148)
                     .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
                 } else {
                     CachedAsyncImage(
                         urlString: sizedThumb(item.thumbnail, px: 300),
-                        cornerRadius: 11,
+                        cornerRadius: 12,
                         isCircle: isArtist
                     )
-                    .frame(width: 146, height: 146)
+                    .frame(width: 148, height: 148)
                     .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
                 }
 
@@ -540,7 +540,7 @@ struct CollectionCardView: View {
                     .foregroundColor(p.textMuted)
                     .lineLimit(1)
             }
-            .frame(width: 146, alignment: isArtist ? .center : .leading)
+            .frame(width: 148, alignment: isArtist ? .center : .leading)
         }
         .buttonStyle(PressScaleStyle())
     }

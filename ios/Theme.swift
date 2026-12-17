@@ -34,9 +34,9 @@ struct ZSPalette: Equatable {
                 accent: Color(red: 0.165, green: 0.357, blue: 0.941),      // #2A5BF0
                 accentLight: Color(red: 0.561, green: 0.690, blue: 1.000), // #8FB0FF
                 violet: Color(red: 0.478, green: 0.361, blue: 1.000),      // #7A5CFF
-                textPrimary: Color(red: 0.957, green: 0.965, blue: 0.984), // #F4F6FB
+                textPrimary: Color(hex: "F5F5F7"),
                 textSecondary: Color(red: 0.843, green: 0.871, blue: 0.925),
-                textMuted: Color(red: 0.502, green: 0.537, blue: 0.627),   // #8089A0
+                textMuted: Color(hex: "A1A1AA"),
                 edge: Color.white.opacity(0.08),
                 glassTint: Color(red: 0.055, green: 0.090, blue: 0.200).opacity(0.46),
                 glowTopLeft: Color(red: 0.165, green: 0.357, blue: 0.941).opacity(0.22),
@@ -46,15 +46,15 @@ struct ZSPalette: Equatable {
             return ZSPalette(
                 theme: .oled,
                 bg: .black,                                                // #000000 pure pixels off
-                surface: Color(white: 0.04),                               // #0A0A0A
+                surface: Color(hex: "0A0A0C"),                             // #0A0A0C
                 cardFill: Color.white.opacity(0.065),
                 cardFillStrong: Color.white.opacity(0.11),
                 accent: Color(red: 0.165, green: 0.357, blue: 0.941),      // #2A5BF0
                 accentLight: Color(red: 0.561, green: 0.690, blue: 1.000), // #8FB0FF
                 violet: Color(red: 0.478, green: 0.361, blue: 1.000),
-                textPrimary: .white,
-                textSecondary: Color(red: 0.886, green: 0.902, blue: 0.941),
-                textMuted: Color(red: 0.541, green: 0.565, blue: 0.620),
+                textPrimary: Color(hex: "F5F5F7"),
+                textSecondary: Color(hex: "D4D4D8"),
+                textMuted: Color(hex: "A1A1AA"),
                 edge: Color.white.opacity(0.10),
                 glassTint: Color.black.opacity(0.54),
                 glowTopLeft: .clear,
@@ -301,8 +301,8 @@ struct PressScaleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.68), value: configuration.isPressed)
     }
 }
 
@@ -458,13 +458,18 @@ struct CachedAsyncImage: View {
     let urlString: String
     var cornerRadius: CGFloat = 8
     var isCircle: Bool = false
+    var fallbackURLString: String? = nil
+    var keepPreviousImage: Bool = false
 
     @EnvironmentObject private var theme: ThemeManager
     @State private var image: UIImage?
     @State private var loadedURL: String = ""
 
     var body: some View {
-        let resolved = (loadedURL == urlString ? image : nil) ?? ImageLoader.cachedSync(urlString)
+        let resolved = (loadedURL == urlString ? image : nil)
+            ?? ImageLoader.cachedSync(urlString)
+            ?? fallbackURLString.flatMap(ImageLoader.cachedSync)
+            ?? (keepPreviousImage ? image : nil)
         Color.clear
             .overlay(
                 ZStack {
@@ -488,12 +493,18 @@ struct CachedAsyncImage: View {
                     loadedURL = urlString
                     return
                 }
-                image = nil
-                loadedURL = ""
+                if !keepPreviousImage {
+                    image = fallbackURLString.flatMap(ImageLoader.cachedSync)
+                    loadedURL = ""
+                }
                 let loaded = await ImageLoader.shared.load(urlString)
                 if !Task.isCancelled {
-                    image = loaded
-                    loadedURL = urlString
+                    if let loaded {
+                        image = loaded
+                        loadedURL = urlString
+                    } else if !keepPreviousImage {
+                        loadedURL = urlString
+                    }
                 }
             }
     }
@@ -502,13 +513,156 @@ struct CachedAsyncImage: View {
 struct ShimmerBox: View {
     var cornerRadius: CGFloat = 10
     @EnvironmentObject private var theme: ThemeManager
-    @State private var pulse = false
+    @State private var sweep: CGFloat = -1.2
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(theme.palette.cardFill)
-            .opacity(pulse ? 0.45 : 0.9)
-            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
-            .onAppear { pulse = true }
+        GeometryReader { geo in
+            let w = max(60, geo.size.width)
+            ZStack {
+                theme.palette.cardFill
+                LinearGradient(
+                    colors: [
+                        Color.clear,
+                        Color.white.opacity(0.11),
+                        Color.clear,
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .frame(width: w * 0.75)
+                .offset(x: sweep * w)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onAppear {
+                sweep = -1.2
+                withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) {
+                    sweep = 1.4
+                }
+            }
+        }
+    }
+}
+
+private struct MarqueeWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Smooth Spotify-style horizontal marquee when `text` exceeds container width; static when it fits.
+struct MarqueeText: View {
+    let text: String
+    let font: Font
+    let color: Color
+
+    @State private var textWidth: CGFloat = 0
+    @State private var containerWidth: CGFloat = 0
+    @State private var offsetX: CGFloat = 0
+    @State private var animTask: Task<Void, Never>?
+
+    private let gap: CGFloat = 44
+
+    private var overflows: Bool {
+        textWidth > containerWidth + 2 && containerWidth > 10
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text(text)
+                .font(font)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .opacity(0)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: MarqueeWidthKey.self, value: geo.size.width)
+                    }
+                )
+                .onPreferenceChange(MarqueeWidthKey.self) { w in
+                    textWidth = w
+                    restartLoop()
+                }
+
+            GeometryReader { geo in
+                HStack(spacing: gap) {
+                    Text(text)
+                        .font(font)
+                        .foregroundColor(color)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    if overflows {
+                        Text(text)
+                            .font(font)
+                            .foregroundColor(color)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .offset(x: offsetX)
+                .frame(width: geo.size.width, alignment: .leading)
+                .clipped()
+                .mask(
+                    Group {
+                        if overflows {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .black, location: 0.03),
+                                    .init(color: .black, location: 0.92),
+                                    .init(color: .clear, location: 1.0),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        } else {
+                            Color.black
+                        }
+                    }
+                )
+                .onAppear {
+                    containerWidth = geo.size.width
+                    restartLoop()
+                }
+                .onChange(of: geo.size.width) { w in
+                    containerWidth = w
+                    restartLoop()
+                }
+            }
+        }
+        .frame(height: 28)
+        .onChange(of: text) { _ in
+            offsetX = 0
+            restartLoop()
+        }
+        .onDisappear {
+            animTask?.cancel()
+            animTask = nil
+        }
+    }
+
+    private func restartLoop() {
+        animTask?.cancel()
+        offsetX = 0
+        guard overflows else { return }
+        let dist = textWidth + gap
+        let duration = max(3.5, Double(dist) / 34.0)
+        animTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                if Task.isCancelled { break }
+                withAnimation(.linear(duration: duration)) {
+                    offsetX = -dist
+                }
+                try? await Task.sleep(nanoseconds: UInt64((duration + 0.35) * 1_000_000_000))
+                if Task.isCancelled { break }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    offsetX = 0
+                }
+            }
+        }
     }
 }

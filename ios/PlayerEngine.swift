@@ -43,6 +43,8 @@ final class PlayerEngine: ObservableObject {
     @Published var source: PlaySource?
     @Published var isPlaying: Bool = false
     @Published var isLoading: Bool = false
+    @Published var isBuffering: Bool = false
+    @Published var trackChangeDirection: Int = 1
     @Published var isBuildingMix: Bool = false
 
     var currentTime: Double {
@@ -346,12 +348,13 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    func playAt(_ i: Int, autoplay: Bool = true, resumeAt: Double = 0) {
+    func playAt(_ i: Int, autoplay: Bool = true, resumeAt: Double = 0, direction: Int = 1) {
         guard queue.indices.contains(i) else { return }
         cancelCrossfade()
         loadTask?.cancel()
         loadTask = nil
         commitListen()
+        trackChangeDirection = direction
         index = i
         let track = queue[i]
         current = track
@@ -373,8 +376,10 @@ final class PlayerEngine: ObservableObject {
         activePlayer.pause()
         activePlayer.replaceCurrentItem(with: nil)
         loadedTrackId = nil
+        // 0 ms optimistic visual feedback so Play/Pause and controls never flash during resolution
+        isPlaying = autoplay
         isLoading = autoplay
-        isPlaying = false
+        isBuffering = autoplay
         streamMeta = nil
         updateLockScreen()
 
@@ -425,6 +430,7 @@ final class PlayerEngine: ObservableObject {
                         guard let self, self.current?.id == track.id else { return }
                         if status == .readyToPlay {
                             self.isLoading = false
+                            self.isBuffering = false
                             if resumeAt > 1 {
                                 self.seek(to: resumeAt)
                             }
@@ -448,6 +454,7 @@ final class PlayerEngine: ObservableObject {
                             }
                         } else if status == .failed {
                             self.isLoading = false
+                            self.isBuffering = false
                             self.isPlaying = false
                             self.showToast(item?.error?.localizedDescription ?? "Fichier hors-ligne illisible")
                             self.updateLockScreen()
@@ -478,6 +485,7 @@ final class PlayerEngine: ObservableObject {
 
             if library.offlineMode {
                 isLoading = false
+                isBuffering = false
                 isPlaying = false
                 showToast("Mode hors-ligne actif · Titre non téléchargé")
                 updateLockScreen()
@@ -525,6 +533,7 @@ final class PlayerEngine: ObservableObject {
                     guard let self, self.current?.id == track.id else { return }
                     if status == .readyToPlay {
                         self.isLoading = false
+                        self.isBuffering = false
                         if resumeAt > 1 {
                             self.seek(to: resumeAt)
                         }
@@ -559,6 +568,7 @@ final class PlayerEngine: ObservableObject {
                             return
                         }
                         self.isLoading = false
+                        self.isBuffering = false
                         self.isPlaying = false
                         let msg = item?.error?.localizedDescription ?? "Flux audio illisible"
                         self.showToast(msg)
@@ -587,6 +597,7 @@ final class PlayerEngine: ObservableObject {
         } catch {
             guard current?.id == track.id else { return }
             isLoading = false
+            isBuffering = false
             isPlaying = false
             let msg = error.localizedDescription
             if msg.localizedCaseInsensitiveContains("anti-bot") || msg.localizedCaseInsensitiveContains("Connectez-vous") {
@@ -631,6 +642,8 @@ final class PlayerEngine: ObservableObject {
     }
 
     func setPlaying(_ on: Bool) {
+        isPlaying = on
+        if !on { isBuffering = false }
         if on {
             try? AVAudioSession.sharedInstance().setActive(true)
             activePlayer.play()
@@ -640,13 +653,12 @@ final class PlayerEngine: ObservableObject {
             activePlayer.pause()
         }
         if !on { commitListen() }
-        isPlaying = on
         updateLockScreen()
         saveSession()
     }
 
     func next(manual: Bool = true) {
-        if manual { Haptics.light() }
+        if manual { Haptics.medium() }
         if isCrossfading {
             finishCrossfade()
         }
@@ -669,13 +681,14 @@ final class PlayerEngine: ObservableObject {
             nil
         }
         if let targetIdx {
+            trackChangeDirection = 1
             if standbyIndex == targetIdx,
                standbyTrack?.id == queue[targetIdx].id,
                standbyPlayer.currentItem?.status == .readyToPlay {
                 promoteStandbyInstant()
                 return
             }
-            playAt(targetIdx)
+            playAt(targetIdx, direction: 1)
         } else if library.autoplay, repeatMode == .off, let cur = current {
             Task { await loadRadioAndContinue(from: cur) }
         } else {
@@ -685,11 +698,11 @@ final class PlayerEngine: ObservableObject {
     }
 
     func previous() {
-        Haptics.light()
+        Haptics.medium()
         if currentTime > 3 || index <= 0 {
             seek(to: 0)
         } else {
-            playAt(index - 1)
+            playAt(index - 1, direction: -1)
         }
     }
 
@@ -1055,6 +1068,12 @@ final class PlayerEngine: ObservableObject {
            standbyIndex != nextIdx {
             prepareStandbyDeck(for: nextIdx)
         }
+        if index > 0, queue.indices.contains(index - 1) {
+            let prevThumb = sizedThumb(queue[index - 1].thumbnail, px: 720)
+            if !prevThumb.isEmpty {
+                Task { _ = await ImageLoader.shared.load(prevThumb) }
+            }
+        }
         prefetchUpcoming(count: 2)
     }
 
@@ -1224,6 +1243,7 @@ final class PlayerEngine: ObservableObject {
 
         index = nextIdx
         current = nextTrack
+        trackChangeDirection = 1
         listenedTrack = nextTrack
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
@@ -1233,6 +1253,7 @@ final class PlayerEngine: ObservableObject {
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = Int(currentTime)
         isLoading = false
+        isBuffering = false
         isPlaying = true
         currentArtworkImage = nil
         session.playedIds.insert(nextTrack.id)
@@ -1316,6 +1337,7 @@ final class PlayerEngine: ObservableObject {
 
         index = nextIdx
         current = nextTrack
+        trackChangeDirection = 1
         listenedTrack = nextTrack
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
@@ -1325,6 +1347,7 @@ final class PlayerEngine: ObservableObject {
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = 0
         isLoading = false
+        isBuffering = false
         isPlaying = true
         currentArtworkImage = nil
         session.playedIds.insert(nextTrack.id)
@@ -1372,7 +1395,7 @@ final class PlayerEngine: ObservableObject {
             let upcoming = queue[idx]
             Task {
                 _ = try? await resolveCached(videoId: upcoming.id)
-                let thumb = sizedThumb(upcoming.thumbnail, px: 544)
+                let thumb = sizedThumb(upcoming.thumbnail, px: 720)
                 if !thumb.isEmpty {
                     _ = await ImageLoader.shared.load(thumb)
                 }
