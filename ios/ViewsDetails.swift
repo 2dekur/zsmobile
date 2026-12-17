@@ -78,6 +78,7 @@ final class NavigationCoordinator: ObservableObject {
     @Published var settingsPath = NavigationPath()
     @Published var fullPlayerPresented = false
     @Published var activeSheet: ActiveSheet?
+    @Published var searchFocusPulse: Int = 0
 
     func push(_ route: NavigationRoute) {
         switch tab {
@@ -93,7 +94,9 @@ final class NavigationCoordinator: ObservableObject {
         if tab == target {
             switch target {
             case .home: homePath = NavigationPath()
-            case .search: searchPath = NavigationPath()
+            case .search:
+                searchPath = NavigationPath()
+                searchFocusPulse &+= 1
             case .library: libraryPath = NavigationPath()
             case .settings: settingsPath = NavigationPath()
             }
@@ -283,31 +286,26 @@ struct CollectionCardView: View {
         Button(action: onTap) {
             VStack(alignment: isArtist ? .center : .leading, spacing: 7) {
                 if item.isEditorialZS {
-                    ZStack(alignment: .bottomLeading) {
+                    ZStack(alignment: .topLeading) {
                         CachedAsyncImage(
                             urlString: sizedThumb(item.thumbnail, px: 300),
                             cornerRadius: 11,
                             isCircle: false
                         )
+                        .scaleEffect(1.07)
                         .frame(width: 146, height: 146)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
-                        LinearGradient(
-                            colors: [.clear, Color(hex: item.zsAccentHex).opacity(0.84)],
-                            startPoint: .top,
-                            endPoint: .bottom
+                        RadialGradient(
+                            colors: [Color.black.opacity(0.62), .clear],
+                            center: .topLeading,
+                            startRadius: 4,
+                            endRadius: 52
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
-                        VStack(alignment: .leading) {
-                            ZsoundLogoMark(size: 24)
-                            Spacer()
-                            Text(item.zsDisplayTitle)
-                                .font(.system(size: 16, weight: .heavy))
-                                .foregroundColor(.white)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(10)
+                        ZsoundLogoMark(size: 26)
+                            .padding(7)
                     }
                     .frame(width: 146, height: 146)
                     .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
@@ -346,7 +344,7 @@ struct ShelfView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(shelf.title)
+            Text(ZSEditorial.brandShelfTitle(shelf.title))
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(theme.palette.textPrimary)
                 .padding(.horizontal, 16)

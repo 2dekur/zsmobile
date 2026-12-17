@@ -106,6 +106,8 @@ struct CollectionItem: Identifiable, Codable, Hashable, Sendable {
 enum ZSEditorial {
     private static let titleMap: [(needle: String, replacement: String)] = [
         ("bonnes vibes", "ZS Good Vibes"),
+        ("100% hits", "ZS Hits"),
+        ("100 % hits", "ZS Hits"),
         ("brise d'automne", "ZS Automne"),
         ("brise d’automne", "ZS Automne"),
         ("détente", "ZS Chill"),
@@ -174,6 +176,52 @@ enum ZSEditorial {
             }
         }
         return "ZS · \(trimmed)"
+    }
+
+    private static let shelfTitleMap: [(needle: String, replacement: String)] = [
+        ("bonnes vibes", "ZS Good Vibes"),
+        ("100% hits", "ZS Hits"),
+        ("100 % hits", "ZS Hits"),
+        ("hits du moment", "ZS Hits"),
+        ("les hits", "ZS Hits"),
+        ("brise d'automne", "ZS Automne"),
+        ("brise d’automne", "ZS Automne"),
+        ("détente", "ZS Chill"),
+        ("chill", "ZS Chill"),
+        ("nouveautés", "ZS Nouveautés"),
+        ("nouveautes", "ZS Nouveautés"),
+        ("nouvelles sorties", "ZS Nouveautés"),
+        ("sélection rapide", "Sélection rapide ZS"),
+        ("sélections rapides", "Sélection rapide ZS"),
+        ("selection rapide", "Sélection rapide ZS"),
+        ("recommandé pour vous", "Recommandé par ZS"),
+        ("recommande pour vous", "Recommandé par ZS"),
+        ("mix recommandés", "Recommandé par ZS"),
+        ("découvertes", "Découvertes ZS"),
+        ("à découvrir", "Découvertes ZS"),
+        ("ambiances", "Ambiances ZS"),
+        ("pour chaque moment", "Ambiances ZS"),
+        ("classements", "Tendances ZS"),
+        ("tendances", "Tendances ZS"),
+    ]
+
+    static func brandShelfTitle(_ title: String) -> String {
+        var out = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        for p in ["YouTube Music", "YouTube"] {
+            if let range = out.range(of: p, options: .caseInsensitive) {
+                out.replaceSubrange(range, with: "ZS")
+            }
+        }
+        let lower = out.lowercased()
+        if lower.hasPrefix("zs ") || lower.hasPrefix("ton mix zs") || lower.hasPrefix("écoutés récemment") || lower.hasPrefix("parce que tu") {
+            return out
+        }
+        for entry in shelfTitleMap {
+            if lower.contains(entry.needle) {
+                return entry.replacement
+            }
+        }
+        return out
     }
 
     static func accentHex(for id: String) -> String {

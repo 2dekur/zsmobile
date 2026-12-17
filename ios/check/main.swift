@@ -313,6 +313,10 @@ precondition(plAutumn.isEditorialZS && plAutumn.zsDisplayTitle == "ZS Automne", 
 precondition(plCustom.isEditorialZS && plCustom.zsDisplayTitle == "ZS · Chill Rap", "Expected ZS · Chill Rap")
 precondition(!album.isEditorialZS && album.zsDisplayTitle == "Bonnes vibes", "Albums must keep original title")
 precondition(ZSEditorial.cleanSubtitle("YouTube Music · Mix") == "Sélection ZS · Mix", "Clean subtitle failed")
+precondition(ZSEditorial.brandShelfTitle("Bonnes vibes") == "ZS Good Vibes", "Shelf Bonnes vibes mismatch")
+precondition(ZSEditorial.brandShelfTitle("100% hits") == "ZS Hits", "Shelf 100% hits mismatch")
+precondition(ZSEditorial.brandShelfTitle("Brise d'automne") == "ZS Automne", "Shelf Brise d'automne mismatch")
+precondition(ZSEditorial.brandShelfTitle("Artistes") == "Artistes", "Artistes shelf title must stay unchanged")
 
 let sampleRecentTrack = Track(id: "trk123", title: "Mélo Décalé", artist: "Tiakola", seconds: 156)
 let searchItems = [

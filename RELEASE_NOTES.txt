@@ -1,1 +1,1 @@
-Fondu enchaîné (crossfade fluide façon Spotify), persistance renforcée des réglages/likes/playlists lors des mises à jour, identité visuelle ZS sur les playlists éditoriales, barre d'onglets Liquid Glass plus fluide, et recherche récente interactive avec animations.
+Fondu enchaîné (crossfade fluide façon Spotify), persistance renforcée des réglages/likes/playlists, pochettes et titres éditoriaux 100 % ZS sans texte doublé, barre d'onglets Liquid Glass plus fluide, et recherche récente avec ouverture clavier au re-tap.

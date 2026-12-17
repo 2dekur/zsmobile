@@ -745,6 +745,25 @@ struct SearchView: View {
                 }
             }
         }
+        .onChange(of: nav.searchFocusPulse) { _ in
+            suggestTask?.cancel()
+            searchTask?.cancel()
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                query = ""
+                suggestions = []
+                results = nil
+                searchError = nil
+                isSearching = false
+                isFocused = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+                if nav.tab == .search && !isFocused {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                        isFocused = true
+                    }
+                }
+            }
+        }
     }
 
     private func handleQueryChange(_ val: String) {
