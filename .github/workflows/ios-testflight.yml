@@ -20,13 +20,24 @@ jobs:
 
       - name: Select Xcode & verify iOS SDK
         run: |
-          LATEST_XCODE="$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          LATEST_XCODE="$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$LATEST_XCODE" ]; then
+            LATEST_XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
           if [ -n "$LATEST_XCODE" ]; then
             sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
           fi
           xcode-select -p
           xcodebuild -version
+          SDK_LINE="$(xcodebuild -showsdks | grep -E 'iphoneos[0-9]+' | head -n 1 || true)"
+          echo "SDK actif : $SDK_LINE"
           xcodebuild -showsdks | grep iphoneos
+          SDK_MAJOR="$(echo "$SDK_LINE" | sed -n 's/.*iphoneos\([0-9][0-9]*\).*/\1/p')"
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 26 ]; then
+            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 26. Xcode 26+ est requis par App Store Connect."
+            exit 1
+          fi
 
       - name: Check App Store Connect secrets
         env:
