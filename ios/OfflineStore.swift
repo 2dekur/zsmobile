@@ -231,7 +231,12 @@ final class OfflineStore: ObservableObject {
         }
 
         do {
-            let resolved = try await YouTube.resolveAudio(tid)
+            var streamTid = tid
+            if AudioVersionFilter.isExplicitClip(track),
+               let studio = await YouTube.findStudioVersion(for: track) {
+                streamTid = studio.id
+            }
+            let resolved = try await YouTube.resolveAudio(streamTid)
             try Task.checkCancellation()
 
             let directFormats = resolved.formats.filter { !$0.isHLS }

@@ -204,7 +204,14 @@ enum YouTube {
             return hit
         }
         try Task.checkCancellation()
+        let coreQuery = AudioVersionFilter.coreSearchQuery(query)
         async let songsTask = search(query)
+        async let coreSongsTask: [Track] = {
+            if let coreQuery {
+                return (try? await search(coreQuery)) ?? []
+            }
+            return []
+        }()
         async let unfilteredTask = post("\(musicBase)search", [
             "context": ["client": webClient],
             "query": query,
@@ -214,9 +221,10 @@ enum YouTube {
         ])
 
         let songsOnly = (try? await songsTask) ?? []
+        let coreSongs = await coreSongsTask
         let unfiltered = try? await unfilteredTask
         try Task.checkCancellation()
-        if songsOnly.isEmpty, unfiltered == nil {
+        if songsOnly.isEmpty && coreSongs.isEmpty && unfiltered == nil {
             throw Failure("Impossible d'effectuer la recherche.")
         }
         let parsed = unfiltered.map(parseSearchAll) ?? (top: nil, topSong: nil, songs: [], artists: [], albums: [], playlists: [])
@@ -225,6 +233,7 @@ enum YouTube {
         if let topSong = parsed.topSong {
             combinedSongs.append(topSong)
         }
+        combinedSongs.append(contentsOf: coreSongs)
         combinedSongs.append(contentsOf: songsOnly)
         combinedSongs.append(contentsOf: parsed.songs)
 
@@ -1349,7 +1358,8 @@ enum YouTube {
 
         let a = artistOf(artistCol, fallback: resolvedFirstMeta ?? fallbackArtist)
         let thumb = thumbs(it)
-        let mvt = musicVideoType(overlayWatch?["watchEndpoint"] as? [String: Any])
+        let titleWatch = (runs(cols.first ?? nil).first?["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]
+        let mvt = musicVideoType(overlayWatch?["watchEndpoint"] as? [String: Any]) ?? musicVideoType(titleWatch)
         let resolvedTitle = title.isEmpty ? "Inconnu" : title
         let isVideo = isVideoType(mvt) || AudioVersionFilter.isClipTitle(resolvedTitle)
 

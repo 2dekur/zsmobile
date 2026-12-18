@@ -285,7 +285,7 @@ enum AudioVersionFilter {
             score += 35
         }
         let thumbLow = track.thumbnail.lowercased()
-        if thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com") {
+        if thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com") {
             score += 25
         } else if thumbLow.contains("i.ytimg.com") {
             score -= 20
@@ -307,6 +307,24 @@ enum AudioVersionFilter {
             }
         }
         return score
+    }
+
+    static func coreSearchQuery(_ query: String) -> String? {
+        let stopWords: Set<String> = [
+            "remix", "version", "avec", "feat", "feat.", "ft", "ft.", "featuring",
+            "son", "audio", "officiel", "officielle", "official", "clip", "video",
+            "vidéo", "le", "les", "du", "des", "et", "un", "une"
+        ]
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let kept = trimmed
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty && !stopWords.contains($0.lowercased()) }
+        let joined = kept.joined(separator: " ")
+        guard kept.count >= 2, joined.caseInsensitiveCompare(trimmed) != .orderedSame else {
+            return nil
+        }
+        return joined
     }
 
     static func filterAndRankStudio(_ tracks: [Track], query: String? = nil) -> [Track] {

@@ -541,4 +541,39 @@ let cardSongJSON = """
 let parsedCardAll = YouTube.parseSearchAll(try JSONSerialization.jsonObject(with: Data(cardSongJSON.utf8)))
 precondition(parsedCardAll.topSong?.id == "newVid99" && parsedCardAll.topSong?.isMusicVideo == false, "parseSearchAll topSong extraction failed")
 
+// 16. Core query extraction & remix/yt3 studio prioritization (v0.0.10.3)
+let coreQ = AudioVersionFilter.coreSearchQuery("hans kazan le remix avec leto et la mano")
+precondition(coreQ == "hans kazan leto la mano", "coreSearchQuery failed: \(coreQ ?? "nil")")
+let russRemix = Track(
+    id: "6SvQqnP7LcI",
+    title: "Hans Kazan (Remix) (avec Russ Millions et ArrDee)",
+    artist: "Dopebwoy",
+    album: "Hans Kazan",
+    albumId: "MPREb_EIzlKYtfmU3",
+    seconds: 148,
+    thumbnail: "https://yt3.googleusercontent.com/art=w544-h544",
+    isMusicVideo: false
+)
+let reyukUgc = Track(
+    id: "pSQa-HOYXMU",
+    title: "Hans Kazan ft. LaMano1.9 , Leto (REMIX)",
+    artist: "Reyuk",
+    seconds: 148,
+    thumbnail: "https://i.ytimg.com/vi/pSQa-HOYXMU/hqdefault.jpg",
+    isMusicVideo: true
+)
+let hans20Atv = Track(
+    id: "v-cmwrv4gSE",
+    title: "Hans Kazan 2.0 (avec Leto et La Mano 1.9)",
+    artist: "Dopebwoy",
+    album: "Hans Kazan",
+    albumId: "MPREb_EIzlKYtfmU3",
+    seconds: 148,
+    thumbnail: "https://yt3.googleusercontent.com/art2=w544-h544",
+    isMusicVideo: false
+)
+let rankedHK = AudioVersionFilter.filterAndRankStudio([reyukUgc, russRemix, hans20Atv], query: "hans kazan le remix avec leto et la mano")
+precondition(rankedHK.first?.id == "v-cmwrv4gSE", "Hans Kazan 2.0 ATV must rank #1 over UGC and Russ remix: \(rankedHK.map(\.id))")
+precondition(!rankedHK.contains(where: { $0.id == "pSQa-HOYXMU" }), "Reyuk UGC clip should be filtered out")
+
 print("all iOS core checks ok")

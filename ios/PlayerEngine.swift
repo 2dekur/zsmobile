@@ -531,7 +531,8 @@ final class PlayerEngine: ObservableObject {
             }
 
             let streamDur = format.durationSeconds ?? resolved.durationSeconds
-            let initialAuthDur = resolveDuration(trackSeconds: track.seconds, streamDuration: streamDur, assetDuration: nil)
+            let initialTrackSecs = upgradedStudioIds.contains(track.id) ? 0 : track.seconds
+            let initialAuthDur = resolveDuration(trackSeconds: initialTrackSecs, streamDuration: streamDur, assetDuration: nil)
             activeAuthoritativeDuration = initialAuthDur > 0 ? initialAuthDur : nil
             if initialAuthDur > 0 {
                 duration = initialAuthDur
@@ -1379,6 +1380,9 @@ final class PlayerEngine: ObservableObject {
         triggerProactivePreload()
     }
 
+    private var streamCache: [String: ResolvedStream] = [:]
+    private var upgradedStudioIds = Set<String>()
+
     private func resolveCached(for track: Track) async throws -> ResolvedStream {
         if let hit = streamCache[track.id], hit.expiresAt > Date() {
             return hit
@@ -1391,6 +1395,7 @@ final class PlayerEngine: ObservableObject {
         let res = try await resolveCached(videoId: targetId)
         if targetId != track.id {
             streamCache[track.id] = res
+            upgradedStudioIds.insert(track.id)
         }
         return res
     }
