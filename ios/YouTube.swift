@@ -996,7 +996,7 @@ enum YouTube {
         for s in sections {
             if let card = s["musicCardShelfRenderer"] as? [String: Any] {
                 let titleRuns = runs(card["title"])
-                if let cardId = browseId(titleRuns.first) ?? browseId(card["onTap"]), let kind = kindOf(cardId) {
+                if let cardId = browseId(titleRuns.first) ?? browseId(card), let kind = kindOf(cardId) {
                     let sub = text(card["subtitle"])
                     top = CollectionItem(
                         id: cardId,
