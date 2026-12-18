@@ -1380,7 +1380,6 @@ final class PlayerEngine: ObservableObject {
         triggerProactivePreload()
     }
 
-    private var streamCache: [String: ResolvedStream] = [:]
     private var upgradedStudioIds = Set<String>()
 
     private func resolveCached(for track: Track) async throws -> ResolvedStream {
