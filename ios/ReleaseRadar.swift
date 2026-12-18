@@ -122,9 +122,9 @@ final class ReleaseRadarStore: ObservableObject {
 
         async let globalNewReleasesTask = YouTube.newReleases()
 
-        var hintsByArtist: [String: [ItunesHint]] = [:]
+        var hintsByArtist: [String: [ItunesReleaseHint]] = [:]
 
-        await withTaskGroup(of: (String, [ItunesHint], [ReleaseRadarItem]).self) { group in
+        await withTaskGroup(of: (String, [ItunesReleaseHint], [ReleaseRadarItem]).self) { group in
             for target in targets {
                 group.addTask {
                     guard !Task.isCancelled else { return (target.id, [], []) }
@@ -259,7 +259,8 @@ final class ReleaseRadarStore: ObservableObject {
                     if let explicitDate { return Int(explicitDate.timeIntervalSince1970) }
                     return Int(now.timeIntervalSince1970) - 20 * 86_400
                 }()
-                let cleanType = (matchedHint?.releaseType ?? DiscographyHelper.releaseTypeLabel(for: col)).ifEmpty { "Single" }
+                let rawType = matchedHint?.releaseType ?? DiscographyHelper.releaseTypeLabel(for: col)
+                let cleanType = rawType.isEmpty ? "Single" : rawType
                 collected.append(ReleaseRadarItem(
                     id: col.id,
                     collection: col,

@@ -1178,7 +1178,8 @@ private struct DynamicAudioOutputButton: View {
             )
 
             AirPlayRouteButton(tintColor: .clear)
-                .frame(maxWidth: 168, height: 40)
+                .frame(height: 40)
+                .frame(maxWidth: 168)
                 .opacity(0.02)
         }
         .accessibilityLabel("Sortie audio : \(device.name)")
