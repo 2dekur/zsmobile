@@ -27,7 +27,10 @@ struct FloatingLiquidTabBar: View {
                 tabBarContent(p: p, tabs: tabs, nativeGlass: true)
                     .frame(height: barHeight)
                     .frame(maxWidth: 420)
-                    .glassEffect(.regular.tint(Color.black.opacity(p.isOLED ? 0.68 : 0.56)).interactive(), in: Capsule(style: .continuous))
+                    .glassEffect(
+                        .regular.tint(p.isOLED ? Color(hex: "16161E").opacity(0.30) : Color(hex: "12244D").opacity(0.36)).interactive(),
+                        in: Capsule(style: .continuous)
+                    )
                     .scaleEffect(isDragging ? 1.018 : 1.0)
                     .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
             }
@@ -70,7 +73,11 @@ struct FloatingLiquidTabBar: View {
                         Color.clear
                             .frame(width: lensW, height: lensH)
                             .glassEffect(
-                                .regular.tint(p.accent.opacity(isDragging ? 0.28 : 0.14)).interactive(),
+                                .regular.tint(
+                                    p.isOLED
+                                        ? Color.white.opacity(isDragging ? 0.22 : 0.12)
+                                        : p.accent.opacity(isDragging ? 0.34 : 0.22)
+                                ).interactive(),
                                 in: Capsule(style: .continuous)
                             )
                             .glassEffectID("tabLens", in: tabGlassNS)
@@ -243,8 +250,8 @@ struct MiniPlayerBar: View {
                                     .font(.system(size: 12))
                                     .foregroundColor(p.textMuted)
                                     .lineLimit(1)
-                                if let meta = player.streamMeta {
-                                    Text((meta.networkLabel == "Hors-ligne" ? "· Hors-ligne · " : "· ") + meta.effectiveQuality.shortLabel)
+                                if let meta = player.streamMeta, meta.effectiveQuality == .zs || meta.isLossless {
+                                    Text("· ZS Quality")
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundColor(p.accentLight)
                                         .lineLimit(1)
@@ -298,7 +305,7 @@ struct MiniPlayerBar: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: 420)
-        .zsGlassSurface(cornerRadius: 18, isCapsule: false, interactive: true, tint: Color.black.opacity(p.isOLED ? 0.80 : 0.72), isElevated: true)
+        .zsGlassSurface(cornerRadius: 20, isCapsule: false, interactive: true, isElevated: true)
         .offset(x: dragX)
         .gesture(
             DragGesture(minimumDistance: 20)
@@ -471,50 +478,42 @@ struct FullPlayerView: View {
                             }
 
                             HStack(spacing: 8) {
-                                // Interactive Quality Selector Pill (harmonious neutral glass)
-                                Menu {
-                                    ForEach([AudioQuality.zs, .auto, .normal, .low], id: \.self) { q in
-                                        let active = (player.isCellular ? library.cellularQuality : library.wifiQuality) == q
-                                        Button {
-                                            Haptics.selection()
-                                            if player.isCellular {
-                                                library.cellularQuality = q
-                                            } else {
-                                                library.wifiQuality = q
-                                            }
-                                            player.showToast("Qualité : \(q.title)")
-                                        } label: {
-                                            if active {
-                                                Label(q.title, systemImage: "checkmark")
-                                            } else {
-                                                Text(q.title)
+                                // Spotify-minimal: show ONLY "ZS Quality" when active; nothing for other modes
+                                if let meta = player.streamMeta, meta.effectiveQuality == .zs || meta.isLossless {
+                                    Menu {
+                                        ForEach([AudioQuality.zs, .auto, .normal, .low], id: \.self) { q in
+                                            let active = (player.isCellular ? library.cellularQuality : library.wifiQuality) == q
+                                            Button {
+                                                Haptics.selection()
+                                                if player.isCellular {
+                                                    library.cellularQuality = q
+                                                } else {
+                                                    library.wifiQuality = q
+                                                }
+                                                player.showToast("Qualité : \(q.title)")
+                                            } label: {
+                                                if active {
+                                                    Label(q.title, systemImage: "checkmark")
+                                                } else {
+                                                    Text(q.title)
+                                                }
                                             }
                                         }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "sparkles")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                            Text("ZS Quality")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundColor(.white.opacity(0.92))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 5)
+                                        .zsDarkLiquidGlass(isCapsule: true)
                                     }
-                                } label: {
-                                    let meta = player.streamMeta
-                                    let isOfflineStream = meta?.networkLabel == "Hors-ligne" || meta?.networkLabel == "Cache local"
-                                    let badgeLabel: String = {
-                                        guard let meta else { return "Qualité audio" }
-                                        if meta.networkLabel == "Hors-ligne" { return "Hors-ligne · \(meta.honestBadgeText)" }
-                                        if meta.networkLabel == "Cache local" { return "Instantané · \(meta.honestBadgeText)" }
-                                        return meta.honestBadgeText
-                                    }()
-                                    HStack(spacing: 5) {
-                                        Image(systemName: isOfflineStream ? "bolt.fill" : (meta?.isLossless == true ? "sparkles" : "waveform"))
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                        Text(badgeLabel)
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundColor(.white.opacity(0.86))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.white.opacity(0.08))
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+                                    .accessibilityLabel("ZS Quality")
                                 }
-                                .accessibilityLabel("Qualité audio")
 
                                 Menu {
                                     ForEach([0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0], id: \.self) { spd in
@@ -539,9 +538,9 @@ struct FullPlayerView: View {
                                         .foregroundColor(isCustom ? .black : .white.opacity(0.86))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(isCustom ? Color.white : Color.white.opacity(0.08))
+                                        .background(isCustom ? Color.white : Color.clear)
                                         .clipShape(Capsule())
-                                        .overlay(Capsule().strokeBorder(Color.white.opacity(isCustom ? 0 : 0.12), lineWidth: 0.6))
+                                        .modifier(ConditionalGlassCapsule(enabled: !isCustom))
                                 }
                                 .accessibilityLabel("Vitesse de lecture")
                             }
@@ -1173,6 +1172,19 @@ private struct SeekBar: View {
     }
 }
 
+private struct ConditionalGlassCapsule: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.zsDarkLiquidGlass(isCapsule: true)
+        } else {
+            content
+        }
+    }
+}
+
 final class AirPlayPickerController: ObservableObject {
     weak var pickerView: AVRoutePickerView?
 
@@ -1221,12 +1233,7 @@ private struct DynamicAudioOutputButton: View {
             .padding(.horizontal, 14)
             .frame(height: 36)
             .frame(maxWidth: 184)
-            .background(Color.white.opacity(device.isExternal ? 0.12 : 0.08))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(device.isExternal ? 0.22 : 0.12), lineWidth: 0.7)
-            )
+            .zsDarkLiquidGlass(isCapsule: true, borderOpacity: device.isExternal ? 0.24 : 0.16)
             .contentShape(Capsule())
         }
         .buttonStyle(PressScaleStyle(scale: 0.94))

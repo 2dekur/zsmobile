@@ -439,7 +439,7 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 54)
-            .zsDarkLiquidGlass(cornerRadius: 9, tint: p.isOLED ? Color(hex: "121215") : p.surface, borderOpacity: 0.12)
+            .zsDarkLiquidGlass(cornerRadius: 9)
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(PressScaleStyle(scale: 0.97))
@@ -629,7 +629,7 @@ private struct ConditionalDarkGlass: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            content.zsDarkLiquidGlass(cornerRadius: cornerRadius, tint: Color(hex: "121215"), borderOpacity: 0.12)
+            content.zsDarkLiquidGlass(cornerRadius: cornerRadius)
         } else {
             content
         }

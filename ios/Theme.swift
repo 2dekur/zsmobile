@@ -220,52 +220,90 @@ struct LiquidGlassSurface: View {
     var body: some View {
         let p = theme.palette
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let tintColor = accentTint ?? (p.isOLED ? Color(hex: "0E0E14") : Color(hex: "0B1836"))
+        let tintAlpha = p.isOLED ? 0.44 : 0.48
         shape
-            .fill(.regularMaterial)
-            .overlay(shape.fill(p.glassTint))
-            .overlay {
-                if let accentTint {
-                    shape.fill(accentTint.opacity(0.14))
-                }
-            }
+            .fill(.ultraThinMaterial)
+            .overlay(shape.fill(tintColor.opacity(tintAlpha)))
             .overlay(
                 LinearGradient(
                     colors: [
-                        Color.white.opacity(p.isOLED ? 0.14 : 0.19),
+                        p.isOLED ? Color.white.opacity(0.15) : p.accentLight.opacity(0.20),
                         Color.white.opacity(0.03),
                         .clear,
-                        p.accentLight.opacity(p.isOLED ? 0.04 : 0.07),
+                        p.accentLight.opacity(p.isOLED ? 0.04 : 0.08),
                     ],
-                    startPoint: .top,
-                    endPoint: .bottom
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
                 .clipShape(shape)
             )
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [
-                            Color.white.opacity(p.isOLED ? 0.36 : 0.44),
-                            Color.white.opacity(0.09),
-                            p.accentLight.opacity(p.isOLED ? 0.18 : 0.28),
-                        ],
+                        colors: p.isOLED
+                            ? [Color.white.opacity(0.28), Color.white.opacity(0.06), Color.white.opacity(0.14)]
+                            : [Color.white.opacity(0.32), p.accentLight.opacity(0.24), Color.white.opacity(0.12)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.95
+                    lineWidth: 0.85
                 )
             )
             .shadow(
-                color: Color.black.opacity(isElevated ? (p.isOLED ? 0.72 : 0.48) : 0),
-                radius: isElevated ? 20 : 0,
+                color: Color.black.opacity(isElevated ? (p.isOLED ? 0.56 : 0.42) : 0),
+                radius: isElevated ? 18 : 0,
                 x: 0,
-                y: isElevated ? 10 : 0
+                y: isElevated ? 8 : 0
             )
     }
 }
 
+struct ZSGlassSurfaceModifier: ViewModifier {
+    @EnvironmentObject private var theme: ThemeManager
+    var cornerRadius: CGFloat = 28
+    var isCapsule: Bool = false
+    var interactive: Bool = false
+    var tint: Color? = nil
+    var isElevated: Bool = true
+
+    func body(content: Content) -> some View {
+        let p = theme.palette
+        let effectiveTint = tint ?? (p.isOLED ? Color(hex: "16161E").opacity(0.30) : Color(hex: "12244D").opacity(0.36))
+        let rimColors = p.isOLED
+            ? [Color.white.opacity(0.24), Color.white.opacity(0.05), Color.white.opacity(0.14)]
+            : [Color.white.opacity(0.28), p.accentLight.opacity(0.20), Color.white.opacity(0.12)]
+
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let base: Glass = interactive ? .regular.tint(effectiveTint).interactive() : .regular.tint(effectiveTint)
+            if isCapsule {
+                content
+                    .glassEffect(base, in: Capsule(style: .continuous))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(LinearGradient(colors: rimColors, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.6)
+                            .allowsHitTesting(false)
+                    )
+            } else {
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                content
+                    .glassEffect(base, in: shape)
+                    .overlay(
+                        shape.strokeBorder(LinearGradient(colors: rimColors, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.6)
+                            .allowsHitTesting(false)
+                    )
+            }
+        } else {
+            content.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated, accentTint: tint))
+        }
+        #else
+        content.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated, accentTint: tint))
+        #endif
+    }
+}
+
 extension View {
-    @ViewBuilder
     func zsGlassSurface(
         cornerRadius: CGFloat = 28,
         isCapsule: Bool = false,
@@ -273,104 +311,97 @@ extension View {
         tint: Color? = nil,
         isElevated: Bool = true
     ) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            let effectiveTint = tint ?? Color.black.opacity(0.76)
-            let base: Glass = interactive ? .regular.tint(effectiveTint).interactive() : .regular.tint(effectiveTint)
-            if isCapsule {
-                self
-                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.62)))
-                    .glassEffect(base, in: Capsule(style: .continuous))
-            } else {
-                self
-                    .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.black.opacity(0.62)))
-                    .glassEffect(base, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            }
-        } else {
-            self.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated))
-        }
-        #else
-        self.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated))
-        #endif
+        modifier(
+            ZSGlassSurfaceModifier(
+                cornerRadius: cornerRadius,
+                isCapsule: isCapsule,
+                interactive: interactive,
+                tint: tint,
+                isElevated: isElevated
+            )
+        )
     }
 }
 
-/// Dark Liquid Glass modifier tinted `#121215` with thin specular reflection (0.08 -> 0.02) and 0.5pt border (`white 0.12`).
+/// Theme-adaptive translucent Liquid Glass modifier tuned for both Pure OLED Dark and Zsound Blue.
 struct ZSDarkGlassModifier: ViewModifier {
+    @EnvironmentObject private var theme: ThemeManager
     var cornerRadius: CGFloat = 12
     var isCapsule: Bool = false
-    var tint: Color = Color(hex: "121215")
-    var borderOpacity: Double = 0.12
+    var tint: Color? = nil
+    var borderOpacity: Double = 0.16
 
     func body(content: Content) -> some View {
+        let p = theme.palette
+        let baseTint = tint ?? (p.isOLED ? Color(hex: "1A1A22") : Color(hex: "183166"))
+        let nativeAlpha = p.isOLED ? 0.30 : 0.36
+        let fallbackAlpha = p.isOLED ? 0.46 : 0.48
         let specular = LinearGradient(
-            colors: [
-                Color.white.opacity(0.08),
-                Color.white.opacity(0.02),
-                .clear,
-            ],
+            colors: p.isOLED
+                ? [Color.white.opacity(0.14), Color.white.opacity(0.03), .clear]
+                : [p.accentLight.opacity(0.18), Color.white.opacity(0.04), .clear],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
+        let rim = LinearGradient(
+            colors: p.isOLED
+                ? [Color.white.opacity(borderOpacity + 0.06), Color.white.opacity(0.05), Color.white.opacity(0.12)]
+                : [Color.white.opacity(borderOpacity + 0.10), p.accentLight.opacity(0.18), Color.white.opacity(0.10)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             if isCapsule {
+                let shape = Capsule(style: .continuous)
                 content
-                    .background(Capsule(style: .continuous).fill(tint.opacity(0.72)))
-                    .glassEffect(.regular.tint(tint.opacity(0.55)), in: Capsule(style: .continuous))
-                    .overlay(specular.clipShape(Capsule(style: .continuous)).allowsHitTesting(false))
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
-                            .allowsHitTesting(false)
-                    )
+                    .glassEffect(.regular.tint(baseTint.opacity(nativeAlpha)), in: shape)
+                    .overlay(specular.clipShape(shape).allowsHitTesting(false))
+                    .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
             } else {
                 let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 content
-                    .background(shape.fill(tint.opacity(0.72)))
-                    .glassEffect(.regular.tint(tint.opacity(0.55)), in: shape)
+                    .glassEffect(.regular.tint(baseTint.opacity(nativeAlpha)), in: shape)
                     .overlay(specular.clipShape(shape).allowsHitTesting(false))
-                    .overlay(
-                        shape.strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
-                            .allowsHitTesting(false)
-                    )
+                    .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
             }
         } else {
-            fallbackGlass(content: content, specular: specular)
+            fallbackGlass(content: content, baseTint: baseTint, alpha: fallbackAlpha, specular: specular, rim: rim)
         }
         #else
-        fallbackGlass(content: content, specular: specular)
+        fallbackGlass(content: content, baseTint: baseTint, alpha: fallbackAlpha, specular: specular, rim: rim)
         #endif
     }
 
     @ViewBuilder
-    private func fallbackGlass(content: Content, specular: LinearGradient) -> some View {
+    private func fallbackGlass(
+        content: Content,
+        baseTint: Color,
+        alpha: Double,
+        specular: LinearGradient,
+        rim: LinearGradient
+    ) -> some View {
         if isCapsule {
+            let shape = Capsule(style: .continuous)
             content
                 .background(
-                    Capsule(style: .continuous)
+                    shape
                         .fill(.ultraThinMaterial)
-                        .overlay(Capsule(style: .continuous).fill(tint.opacity(0.78)))
-                        .overlay(specular.clipShape(Capsule(style: .continuous)))
+                        .overlay(shape.fill(baseTint.opacity(alpha)))
+                        .overlay(specular.clipShape(shape))
                 )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
-                        .allowsHitTesting(false)
-                )
+                .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             content
                 .background(
                     shape
                         .fill(.ultraThinMaterial)
-                        .overlay(shape.fill(tint.opacity(0.78)))
+                        .overlay(shape.fill(baseTint.opacity(alpha)))
                         .overlay(specular.clipShape(shape))
                 )
-                .overlay(
-                    shape.strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
-                        .allowsHitTesting(false)
-                )
+                .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
         }
     }
 }
@@ -379,8 +410,8 @@ extension View {
     func zsDarkLiquidGlass(
         cornerRadius: CGFloat = 12,
         isCapsule: Bool = false,
-        tint: Color = Color(hex: "121215"),
-        borderOpacity: Double = 0.12
+        tint: Color? = nil,
+        borderOpacity: Double = 0.16
     ) -> some View {
         modifier(
             ZSDarkGlassModifier(
@@ -393,7 +424,7 @@ extension View {
     }
 }
 
-/// Sober OLED Liquid Glass category artwork tile used across Library, Downloads and smart playlists.
+/// Theme-adaptive translucent Liquid Glass category artwork tile used across Library, Downloads and smart playlists.
 struct ZSCategoryTile: View {
     let icon: String
     var accentTint: Color = .white
@@ -408,7 +439,7 @@ struct ZSCategoryTile: View {
                 .foregroundColor(accentTint)
         }
         .frame(width: size, height: size)
-        .zsDarkLiquidGlass(cornerRadius: cornerRadius, tint: Color(hex: "121215"), borderOpacity: 0.12)
+        .zsDarkLiquidGlass(cornerRadius: cornerRadius)
     }
 }
 

@@ -92,19 +92,19 @@ struct LibraryView: View {
                             } label: {
                                 Text(f.rawValue)
                                     .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(filter == f ? .black : p.textMuted)
+                                    .foregroundColor(filter == f ? (p.isOLED ? .black : .white) : p.textMuted)
                                     .padding(.horizontal, 15)
                                     .frame(height: 34)
                                     .background(
                                         ZStack {
                                             if filter == f {
                                                 Capsule()
-                                                    .fill(Color.white)
+                                                    .fill(p.isOLED ? Color.white : p.accent)
                                                     .matchedGeometryEffect(id: "libraryFilterPill", in: libAnimNS)
                                             } else {
                                                 Capsule(style: .continuous)
                                                     .fill(Color.clear)
-                                                    .zsDarkLiquidGlass(isCapsule: true, tint: Color(hex: "121215"), borderOpacity: 0.12)
+                                                    .zsDarkLiquidGlass(isCapsule: true)
                                             }
                                         }
                                     )
