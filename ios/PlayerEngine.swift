@@ -27,6 +27,49 @@ private struct SavedSession: Codable {
     }
 }
 
+struct AudioOutputDevice: Equatable, Sendable {
+    let name: String
+    let symbolName: String
+    let isExternal: Bool
+    let isWiredHiRes: Bool
+
+    static func detectCurrent() -> AudioOutputDevice {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard let out = outputs.first else {
+            return AudioOutputDevice(name: "Haut-parleur iPhone", symbolName: "iphone", isExternal: false, isWiredHiRes: false)
+        }
+        let rawName = out.portName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let low = rawName.lowercased()
+        switch out.portType {
+        case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
+            let symbol: String
+            if low.contains("airpods max") {
+                symbol = "airpodsmax"
+            } else if low.contains("airpods pro") {
+                symbol = "airpodspro"
+            } else if low.contains("airpods") {
+                symbol = "airpods"
+            } else if low.contains("beats") || low.contains("casque") || low.contains("headphone")
+                        || low.contains("sony") || low.contains("bose") || low.contains("wh-") || low.contains("qc") {
+                symbol = "headphones"
+            } else {
+                symbol = "hifispeaker.fill"
+            }
+            return AudioOutputDevice(name: rawName.isEmpty ? "Bluetooth" : rawName, symbolName: symbol, isExternal: true, isWiredHiRes: false)
+        case .airPlay:
+            return AudioOutputDevice(name: rawName.isEmpty ? "AirPlay" : rawName, symbolName: "airplayaudio", isExternal: true, isWiredHiRes: false)
+        case .carAudio:
+            return AudioOutputDevice(name: rawName.isEmpty ? "CarPlay" : rawName, symbolName: "car.fill", isExternal: true, isWiredHiRes: false)
+        case .usbAudio:
+            return AudioOutputDevice(name: rawName.isEmpty ? "DAC USB" : rawName, symbolName: "cable.connector", isExternal: true, isWiredHiRes: true)
+        case .headphones, .headsetMic, .lineOut:
+            return AudioOutputDevice(name: rawName.isEmpty ? "Casque filaire" : rawName, symbolName: "headphones", isExternal: true, isWiredHiRes: true)
+        default:
+            return AudioOutputDevice(name: "Haut-parleur iPhone", symbolName: "iphone", isExternal: false, isWiredHiRes: false)
+        }
+    }
+}
+
 @MainActor
 final class PlaybackClock: ObservableObject {
     @Published var currentTime: Double = 0
@@ -70,6 +113,7 @@ final class PlayerEngine: ObservableObject {
     @Published private(set) var isCellular: Bool = false
     @Published private(set) var isConstrained: Bool = false
     @Published private(set) var networkLabel: String = "Wi-Fi"
+    @Published private(set) var outputDevice: AudioOutputDevice = AudioOutputDevice.detectCurrent()
 
     let dsp = LiveAudioDSP()
 
@@ -128,6 +172,21 @@ final class PlayerEngine: ObservableObject {
         activePlayer.automaticallyWaitsToMinimizeStalling = false
         standbyPlayer.automaticallyWaitsToMinimizeStalling = false
         syncDSP()
+        refreshAudioOutputRoute()
+    }
+
+    private var isDirectLosslessMode: Bool {
+        if let meta = streamMeta {
+            return meta.effectiveQuality == .zs
+        }
+        let requested: AudioQuality = (isCellular && library.dataSaver)
+            ? .low
+            : (isCellular ? library.cellularQuality : library.wifiQuality)
+        return requested == .zs || (requested == .auto && !isCellular && !isConstrained)
+    }
+
+    private var effectiveCrossfadeSeconds: Double {
+        isDirectLosslessMode ? 0 : library.crossfadeSeconds
     }
 
     deinit {
@@ -145,7 +204,8 @@ final class PlayerEngine: ObservableObject {
             bassBoostDb: library.bassBoostDb,
             monoAudio: library.monoAudio
         )
-        dsp.updateHiFiEnhancer(streamMeta?.effectiveQuality == .zs)
+        // Zéro coloration DSP forcée : le bypass audio reste bit-transparent par défaut
+        dsp.updateHiFiEnhancer(false)
     }
 
     func applyPlaybackSpeed() {
@@ -159,9 +219,19 @@ final class PlayerEngine: ObservableObject {
 
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
-        try? session.setPreferredSampleRate(48000)
+        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        let route = AudioOutputDevice.detectCurrent()
+        outputDevice = route
+        try? session.setPreferredSampleRate(route.isWiredHiRes ? 96000 : 48000)
         try? session.setPreferredIOBufferDuration(0.005)
+    }
+
+    func refreshAudioOutputRoute() {
+        let route = AudioOutputDevice.detectCurrent()
+        if route != outputDevice {
+            outputDevice = route
+        }
+        try? AVAudioSession.sharedInstance().setPreferredSampleRate(route.isWiredHiRes ? 96000 : 48000)
     }
 
     private func configureRemoteCommands() {
@@ -221,8 +291,11 @@ final class PlayerEngine: ObservableObject {
             queue: .main
         ) { [weak self] note in
             let reasonRaw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
-            if reasonRaw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                Task { @MainActor in self?.setPlaying(false) }
+            Task { @MainActor in
+                self?.refreshAudioOutputRoute()
+                if reasonRaw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                    self?.setPlaying(false)
+                }
             }
         }
 
@@ -414,10 +487,13 @@ final class PlayerEngine: ObservableObject {
         defer { UIApplication.shared.endBackgroundTask(bgTask) }
 
         do {
-            // 1. Offline-first: play local file immediately (0 data, instant start, full crossfade compatibility)
-            if let localURL = offline.localAudioURL(for: track.id) {
+            // 1. Offline-first: play verified local file immediately (0 data, instant start)
+            if let localURL = offline.localAudioURL(for: track.id),
+               let attrs = try? FileManager.default.attributesOfItem(atPath: localURL.path),
+               (attrs[.size] as? Int64 ?? 0) > 1024 {
                 let entry = offline.entry(for: track.id)
                 try AVAudioSession.sharedInstance().setActive(true)
+                refreshAudioOutputRoute()
                 guard !Task.isCancelled, current?.id == track.id else { return }
 
                 let asset = AVURLAsset(url: localURL)
@@ -485,9 +561,11 @@ final class PlayerEngine: ObservableObject {
                     sampleRate: entry?.sampleRate ?? 44100,
                     itag: 0,
                     loudnessDb: nil,
-                    networkLabel: "Hors-ligne"
+                    networkLabel: "Hors-ligne",
+                    bitDepth: entry?.bitDepth
                 )
-                dsp.updateHiFiEnhancer(quality == .zs)
+                dsp.updateHiFiEnhancer(false)
+                applyLoudnessNormalization(nil)
                 setPlaying(true)
                 fetchLockScreenArtwork(for: track)
                 return
@@ -518,6 +596,7 @@ final class PlayerEngine: ObservableObject {
             }
 
             try AVAudioSession.sharedInstance().setActive(true)
+            refreshAudioOutputRoute()
             guard !Task.isCancelled, current?.id == track.id else { return }
             let ua = format.userAgent.isEmpty ? YouTube.producerUserAgent : format.userAgent
             let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
@@ -588,7 +667,6 @@ final class PlayerEngine: ObservableObject {
                 }
 
             activeLoudnessDb = resolved.loudnessDb
-            applyLoudnessNormalization(resolved.loudnessDb)
             loadedTrackId = track.id
             rateLimitedUntil = nil
             activePlayer.replaceCurrentItem(with: item)
@@ -600,9 +678,11 @@ final class PlayerEngine: ObservableObject {
                 sampleRate: format.sampleRate,
                 itag: format.itag,
                 loudnessDb: resolved.loudnessDb,
-                networkLabel: networkLabel
+                networkLabel: networkLabel,
+                bitDepth: format.bitDepth
             )
-            dsp.updateHiFiEnhancer(effective == .zs)
+            applyLoudnessNormalization(resolved.loudnessDb)
+            dsp.updateHiFiEnhancer(false)
             setPlaying(true)
             fetchLockScreenArtwork(for: track)
         } catch {
@@ -620,6 +700,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func targetGain(for loudnessDb: Double?) -> Float {
+        if isDirectLosslessMode { return 1.0 }
         if library.normalizeVolume, let db = loudnessDb, db > 0 {
             return Float(min(1.0, max(0.25, pow(10.0, -db / 20.0))))
         }
@@ -1025,7 +1106,7 @@ final class PlayerEngine: ObservableObject {
                 library.addListeningSeconds(1)
             }
         }
-        let crossfade = library.crossfadeSeconds
+        let crossfade = effectiveCrossfadeSeconds
         if crossfade > 0, isPlaying, repeatMode != .one, !sleepAtEndOfTrack, duration > crossfade + 3.0 {
             let remaining = max(0, duration - seconds)
             if let nextIdx = nextCrossfadeIndex() {
@@ -1099,7 +1180,9 @@ final class PlayerEngine: ObservableObject {
         standbyLoadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                if let localURL = self.offline.localAudioURL(for: nextTrack.id) {
+                if let localURL = self.offline.localAudioURL(for: nextTrack.id),
+                   let attrs = try? FileManager.default.attributesOfItem(atPath: localURL.path),
+                   (attrs[.size] as? Int64 ?? 0) > 1024 {
                     let entry = self.offline.entry(for: nextTrack.id)
                     let asset = AVURLAsset(url: localURL)
                     let item = AVPlayerItem(asset: asset)
@@ -1120,7 +1203,8 @@ final class PlayerEngine: ObservableObject {
                         sampleRate: entry?.sampleRate ?? 44100,
                         itag: 0,
                         loudnessDb: nil,
-                        networkLabel: "Hors-ligne"
+                        networkLabel: "Hors-ligne",
+                        bitDepth: entry?.bitDepth
                     )
                     self.standbyStatusWatch = item.publisher(for: \.status)
                         .receive(on: DispatchQueue.main)
@@ -1129,7 +1213,7 @@ final class PlayerEngine: ObservableObject {
                             if status == .readyToPlay {
                                 self.standbyPlayer.preroll(atRate: Float(self.library.playbackSpeed)) { _ in }
                                 let rem = self.duration - self.currentTime
-                                let cf = self.library.crossfadeSeconds
+                                let cf = self.effectiveCrossfadeSeconds
                                 if cf > 0, self.isPlaying, self.repeatMode != .one, !self.sleepAtEndOfTrack,
                                    !self.isCrossfading, rem <= cf, rem > 0.25 {
                                     self.beginCrossfade(remaining: rem)
@@ -1185,7 +1269,8 @@ final class PlayerEngine: ObservableObject {
                     sampleRate: format.sampleRate,
                     itag: format.itag,
                     loudnessDb: resolved.loudnessDb,
-                    networkLabel: self.networkLabel
+                    networkLabel: self.networkLabel,
+                    bitDepth: format.bitDepth
                 )
                 self.standbyStatusWatch = item.publisher(for: \.status)
                     .receive(on: DispatchQueue.main)
@@ -1194,7 +1279,7 @@ final class PlayerEngine: ObservableObject {
                         if status == .readyToPlay {
                             self.standbyPlayer.preroll(atRate: Float(self.library.playbackSpeed)) { _ in }
                             let rem = self.duration - self.currentTime
-                            let cf = self.library.crossfadeSeconds
+                            let cf = self.effectiveCrossfadeSeconds
                             if cf > 0, self.isPlaying, self.repeatMode != .one, !self.sleepAtEndOfTrack,
                                !self.isCrossfading, rem <= cf, rem > 0.25 {
                                 self.beginCrossfade(remaining: rem)
@@ -1259,7 +1344,7 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
-        dsp.updateHiFiEnhancer(streamMeta?.effectiveQuality == .zs)
+        dsp.updateHiFiEnhancer(false)
         currentTime = max(0, activePlayer.currentTime().seconds.isFinite ? activePlayer.currentTime().seconds : 0)
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = Int(currentTime)
@@ -1353,7 +1438,7 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
-        dsp.updateHiFiEnhancer(streamMeta?.effectiveQuality == .zs)
+        dsp.updateHiFiEnhancer(false)
         currentTime = 0
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = 0
@@ -1573,8 +1658,10 @@ final class PlayerEngine: ObservableObject {
             time: currentTime,
             source: source
         )
-        if let data = try? JSONEncoder().encode(payload) {
-            UserDefaults.standard.set(data, forKey: "zs.session")
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(payload) {
+                UserDefaults.standard.set(data, forKey: "zs.session")
+            }
         }
     }
 

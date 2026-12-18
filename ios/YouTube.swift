@@ -820,9 +820,13 @@ enum YouTube {
         var formats: [AudioFormat] = adaptive.compactMap { raw in
             guard let addr = raw["url"] as? String,
                   let url = URL(string: addr),
-                  let mime = raw["mimeType"] as? String,
-                  mime.hasPrefix("audio/mp4")
+                  let mime = raw["mimeType"] as? String
             else { return nil }
+            let lowMime = mime.lowercased()
+            let isFlac = lowMime.hasPrefix("audio/flac") || lowMime.hasPrefix("audio/x-flac") || lowMime.contains("codecs=\"flac")
+            let isAlac = lowMime.contains("alac")
+            let isMp4 = lowMime.hasPrefix("audio/mp4")
+            guard isMp4 || isFlac || isAlac else { return nil }
             let itag = raw["itag"] as? Int ?? 0
             let bitrate = (raw["averageBitrate"] as? Int) ?? (raw["bitrate"] as? Int) ?? 0
             let kbps = Int((Double(bitrate) / 1000.0).rounded())
@@ -830,16 +834,19 @@ enum YouTube {
             let length = Int64((raw["contentLength"] as? String) ?? "") ?? Int64(raw["contentLength"] as? Int ?? 0)
             let durMs = Double((raw["approxDurationMs"] as? String) ?? "") ?? (raw["approxDurationMs"] as? Double)
             let durSecs: Double? = (durMs ?? 0) > 1000 ? (durMs! / 1000.0) : nil
+            let codecLabel: String = isFlac ? "FLAC" : (isAlac ? "ALAC" : "AAC")
+            let depth: Int? = (isFlac || isAlac) ? (sampleRate > 48000 ? 24 : 16) : nil
             return AudioFormat(
                 itag: itag,
                 url: url,
-                codec: "AAC",
+                codec: codecLabel,
                 kbps: kbps > 0 ? kbps : (itag == 139 ? 48 : itag == 141 ? 256 : 128),
                 sampleRate: sampleRate,
                 contentLength: length,
                 isHLS: false,
                 userAgent: userAgent,
-                durationSeconds: durSecs
+                durationSeconds: durSecs,
+                bitDepth: depth
             )
         }
 
@@ -890,36 +897,81 @@ enum YouTube {
     static func resolveAudio(_ videoId: String) async throws -> ResolvedStream {
         var lastStatus: String?
         var lastReason: String?
+        var primaryStream: ResolvedStream?
 
         // 1. IOS_PRODUCER without stale web visitorData (fast AAC MP4)
         if let json = try? await fetchPlayer(client: iosProducerClient, videoId: videoId, visitorData: nil) {
             let parsed = parseAudioStream(from: json, userAgent: iosProducerClient.userAgent)
-            if let stream = parsed.stream { return stream }
-            lastStatus = parsed.status
-            lastReason = parsed.reason
+            if let stream = parsed.stream {
+                let hasHigh = stream.formats.contains { $0.isLossless || $0.kbps >= 192 }
+                if hasHigh { return stream }
+                primaryStream = stream
+            } else {
+                lastStatus = parsed.status
+                lastReason = parsed.reason
+            }
         }
 
-        // 2. Fallback on ANDROID_VR with cached visitorData
+        // 2. Fallback or higher-bitrate upgrade via ANDROID_VR & standard IOS client
         let cachedVisitor = await visitor.get()
         if let json = try? await fetchPlayer(client: androidVRClient, videoId: videoId, visitorData: cachedVisitor) {
             let parsed = parseAudioStream(from: json, userAgent: androidVRClient.userAgent)
-            if let stream = parsed.stream { return stream }
+            if let stream = parsed.stream {
+                if let merged = mergeResolvedStreams(primaryStream, stream) {
+                    if merged.formats.contains(where: { $0.isLossless || $0.kbps >= 192 }) || primaryStream == nil {
+                        return merged
+                    }
+                    primaryStream = merged
+                } else {
+                    return stream
+                }
+            } else {
+                lastStatus = parsed.status
+                lastReason = parsed.reason
+            }
+        }
+
+        // 3. Final fallback / upgrade on standard IOS client (fresh single/release coverage & 256k checks)
+        if let json = try? await fetchPlayer(client: iosClient, videoId: videoId, visitorData: nil) {
+            let parsed = parseAudioStream(from: json, userAgent: iosClient.userAgent)
+            if let stream = parsed.stream {
+                return mergeResolvedStreams(primaryStream, stream) ?? stream
+            }
             lastStatus = parsed.status
             lastReason = parsed.reason
         }
 
-        // 3. Final fallback on standard IOS client (fresh single/release coverage)
-        if let json = try? await fetchPlayer(client: iosClient, videoId: videoId, visitorData: nil) {
-            let parsed = parseAudioStream(from: json, userAgent: iosClient.userAgent)
-            if let stream = parsed.stream { return stream }
-            lastStatus = parsed.status
-            lastReason = parsed.reason
-        }
+        if let primaryStream { return primaryStream }
 
         if lastStatus == "LOGIN_REQUIRED" {
             throw Failure("YouTube limite temporairement cette connexion Wi-Fi (anti-bot). Passe en 4G/5G ou réessaie dans quelques minutes.")
         }
         throw Failure("YouTube refuse ce titre : \(lastReason ?? "indisponible")")
+    }
+
+    private static func mergeResolvedStreams(_ base: ResolvedStream?, _ extra: ResolvedStream) -> ResolvedStream? {
+        guard let base else { return extra }
+        var byItag: [Int: AudioFormat] = [:]
+        for f in base.formats + extra.formats {
+            if let cur = byItag[f.itag] {
+                if (f.isLossless && !cur.isLossless) || f.kbps > cur.kbps || (f.kbps == cur.kbps && f.sampleRate > cur.sampleRate) {
+                    byItag[f.itag] = f
+                }
+            } else {
+                byItag[f.itag] = f
+            }
+        }
+        let sorted = byItag.values.sorted { lhs, rhs in
+            if lhs.isLossless != rhs.isLossless { return lhs.isLossless }
+            if lhs.kbps != rhs.kbps { return lhs.kbps > rhs.kbps }
+            return lhs.sampleRate > rhs.sampleRate
+        }
+        return ResolvedStream(
+            formats: sorted,
+            loudnessDb: base.loudnessDb ?? extra.loudnessDb,
+            expiresAt: min(base.expiresAt, extra.expiresAt),
+            durationSeconds: base.durationSeconds ?? extra.durationSeconds
+        )
     }
 
     static func audioURL(_ id: String) async throws -> URL {
@@ -930,7 +982,7 @@ enum YouTube {
         return picked.0.url
     }
 
-    /// Selects the best matching AAC stream for the requested quality & current network conditions.
+    /// Selects the best matching native stream for the requested quality & current network conditions.
     static func pickFormat(
         from resolved: ResolvedStream,
         quality: AudioQuality,
@@ -957,8 +1009,17 @@ enum YouTube {
             if let f = formats.first(where: { $0.itag == 140 }) { return (f, .normal) }
             if let near = formats.min(by: { abs($0.kbps - 128) < abs($1.kbps - 128) }) { return (near, .normal) }
         case .zs, .auto:
-            if let f = formats.first(where: { $0.itag == 141 }) { return (f, .zs) }
-            if let maxF = formats.max(by: { ($0.kbps, $0.sampleRate) < ($1.kbps, $1.sampleRate) }) { return (maxF, .zs) }
+            if let lossless = formats
+                .filter(\.isLossless)
+                .max(by: { ($0.sampleRate, $0.bitDepth ?? 16, $0.kbps) < ($1.sampleRate, $1.bitDepth ?? 16, $1.kbps) }) {
+                return (lossless, .zs)
+            }
+            if let f = formats.filter({ $0.itag == 141 || $0.kbps >= 256 }).max(by: { ($0.kbps, $0.sampleRate) < ($1.kbps, $1.sampleRate) }) {
+                return (f, .zs)
+            }
+            if let maxF = formats.max(by: { ($0.kbps, $0.sampleRate) < ($1.kbps, $1.sampleRate) }) {
+                return (maxF, .zs)
+            }
         }
         return formats.first.map { ($0, effective) }
     }
@@ -1274,35 +1335,33 @@ enum YouTube {
     }
 
     private static func artistOf(_ rs: [[String: Any]], fallback: String?) -> (artist: String, artistId: String?, artists: [TrackArtist]) {
-        var linked: [TrackArtist] = []
-        var seen = Set<String>()
-
-        func appendUnique(_ name: String, browseId: String?) {
-            let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty else { return }
-            let key = clean.lowercased()
-            if seen.insert(key).inserted {
-                linked.append(TrackArtist(name: clean, browseId: browseId))
-            }
-        }
+        var rawCandidates: [TrackArtist] = []
 
         for r in rs where isArtist(r) {
             if let name = r["text"] as? String {
-                appendUnique(name, browseId: browseId(r))
+                let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    rawCandidates.append(TrackArtist(name: clean, browseId: browseId(r)))
+                }
             }
         }
         for name in bylineArtists(rs) {
-            appendUnique(name, browseId: nil)
-        }
-        if linked.isEmpty, let fallback {
-            for name in ArtistParser.splitArtistNames(fallback) {
-                appendUnique(name, browseId: nil)
+            let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                rawCandidates.append(TrackArtist(name: clean, browseId: nil))
             }
-            if linked.isEmpty {
-                appendUnique(fallback, browseId: nil)
+        }
+        if rawCandidates.isEmpty, let fallback {
+            for name in ArtistParser.splitArtistNames(fallback) {
+                rawCandidates.append(TrackArtist(name: name, browseId: nil))
+            }
+            if rawCandidates.isEmpty {
+                let clean = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty { rawCandidates.append(TrackArtist(name: clean, browseId: nil)) }
             }
         }
 
+        let linked = ArtistParser.merge([rawCandidates])
         let artist = linked.isEmpty ? "Inconnu" : linked.map(\.name).joined(separator: ", ")
         let primaryId = linked.first(where: { $0.browseId?.isEmpty == false })?.browseId
         return (artist, primaryId, linked)

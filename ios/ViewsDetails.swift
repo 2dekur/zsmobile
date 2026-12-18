@@ -211,12 +211,14 @@ struct OfflineDownloadButton: View {
                         .font(.system(size: compact ? 7.5 : 8.5, weight: .bold).monospacedDigit())
                         .foregroundColor(p.accentLight)
                 } else if isDownloaded {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: compact ? 17 : 21, weight: .semibold))
+                    Image(systemName: "checkmark")
+                        .font(.system(size: compact ? 13 : 15, weight: .bold))
                         .foregroundColor(p.accentLight)
+                        .frame(width: compact ? 22 : 26, height: compact ? 22 : 26)
+                        .overlay(Circle().strokeBorder(p.accentLight.opacity(0.45), lineWidth: 1.2))
                 } else {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: compact ? 17 : 21, weight: .medium))
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: compact ? 14 : 17, weight: .medium))
                         .foregroundColor(p.textMuted)
                 }
             }
@@ -280,8 +282,8 @@ struct BatchOfflineDownloadButton: View {
                         .font(.system(size: 9.5, weight: .bold).monospacedDigit())
                         .foregroundColor(p.accentLight)
                 } else {
-                    Image(systemName: allDone ? "arrow.down.circle.fill" : "arrow.down.circle")
-                        .font(.system(size: 19, weight: .semibold))
+                    Image(systemName: allDone ? "checkmark" : "arrow.down")
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(allDone ? p.accentLight : p.textPrimary)
                 }
             }
@@ -446,8 +448,8 @@ private struct TrackRowContent: View, Equatable {
                         .lineLimit(1)
                     HStack(spacing: 4) {
                         if isDownloaded {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 10.5))
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 9.5, weight: .bold))
                                 .foregroundColor(palette.accentLight)
                         }
                         if isLiked {
@@ -703,18 +705,20 @@ struct CollectionDetailView: View {
                                     HStack(spacing: -7) {
                                         ForEach(Array(credits.prefix(4).enumerated()), id: \.element.id) { idx, credit in
                                             let savedThumb = library.saved.first {
-                                                $0.kind == .artist && ($0.id == credit.browseId || $0.title.caseInsensitiveCompare(credit.name) == .orderedSame)
+                                                $0.kind == .artist && (
+                                                    (!((credit.browseId ?? "").isEmpty) && $0.id == credit.browseId)
+                                                    || $0.title.caseInsensitiveCompare(credit.name) == .orderedSame
+                                                )
                                             }?.thumbnail
-                                            let avatarURL = savedThumb ?? (idx == 0 && !displayCol.thumbnail.isEmpty ? displayCol.thumbnail : nil)
                                             Group {
-                                                if let avatarURL, !avatarURL.isEmpty {
-                                                    CachedAsyncImage(urlString: sizedThumb(avatarURL, px: 96), isCircle: true)
+                                                if let savedThumb, !savedThumb.isEmpty {
+                                                    CachedAsyncImage(urlString: sizedThumb(savedThumb, px: 96), isCircle: true)
                                                 } else {
                                                     Circle()
-                                                        .fill(Color(hex: ZSEditorial.accentHex(for: credit.name)).opacity(0.85))
+                                                        .fill(Color(hex: "18181D"))
                                                         .overlay(
-                                                            Text(String(credit.name.prefix(1)).uppercased())
-                                                                .font(.system(size: 10.5, weight: .black))
+                                                            Text(ArtistParser.initials(for: credit.name))
+                                                                .font(.system(size: 9.5, weight: .bold))
                                                                 .foregroundColor(.white)
                                                         )
                                                 }
@@ -1218,48 +1222,19 @@ struct LocalCollectionView: View {
     private func coverArt(_ p: ZSPalette) -> some View {
         switch mode {
         case .liked:
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [p.accent, p.violet], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Image(systemName: "heart.fill").font(.system(size: 64)).foregroundColor(.white))
+            ZSCategoryTile(icon: "heart.fill", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .recents:
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.15, blue: 0.28), p.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Image(systemName: "clock.fill").font(.system(size: 60)).foregroundColor(p.accentLight))
+            ZSCategoryTile(icon: "clock", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .onRepeat:
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [p.accent, Color(red: 0.09, green: 0.20, blue: 0.56)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Image(systemName: "repeat").font(.system(size: 60, weight: .bold)).foregroundColor(.white))
+            ZSCategoryTile(icon: "repeat", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .momentMix:
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.28, green: 0.45, blue: 1.0), p.violet], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Image(systemName: "sparkles").font(.system(size: 60)).foregroundColor(.white))
+            ZSCategoryTile(icon: "waveform", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .forgotten:
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [p.violet.opacity(0.85), Color(red: 0.08, green: 0.12, blue: 0.25)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Image(systemName: "clock.arrow.circlepath").font(.system(size: 60)).foregroundColor(.white))
+            ZSCategoryTile(icon: "clock.arrow.circlepath", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .downloads:
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [p.accent, Color(red: 0.06, green: 0.22, blue: 0.58)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: 64)).foregroundColor(.white))
+            ZSCategoryTile(icon: "arrow.down", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .discoverWeekly:
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(hex: "16B8A6"), Color(hex: "2A5BF0")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                VStack(alignment: .leading) {
-                    ZLogoGlyph()
-                        .stroke(.white, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
-                        .frame(width: 22, height: 22)
-                    Spacer()
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 46, weight: .bold))
-                        .foregroundColor(.white.opacity(0.95))
-                    Text("Découvertes\nde la semaine")
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundColor(.white)
-                        .lineLimit(2)
-                }
-                .padding(16)
-            }
+            ZSCategoryTile(icon: "sparkles", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .zsMix(let mix):
             ZStack(alignment: .bottomLeading) {
                 CachedAsyncImage(urlString: sizedThumb(mix.thumbnail, px: 544), cornerRadius: 14)
@@ -1318,6 +1293,14 @@ struct ArtistDetailView: View {
 
     var body: some View {
         let p = theme.palette
+        let resolvedNavTitle: String = {
+            let fetched = artist?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !fetched.isEmpty && fetched.caseInsensitiveCompare("Artiste") != .orderedSame {
+                return fetched
+            }
+            let passed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return passed.isEmpty ? "Artiste" : passed
+        }()
         ScrollView {
             if isLoading {
                 VStack(spacing: 16) {
@@ -1580,11 +1563,12 @@ struct ArtistDetailView: View {
                                         } label: {
                                             Text(cat.rawValue)
                                                 .font(.system(size: 13, weight: .semibold))
-                                                .foregroundColor(on ? .white : p.textSecondary)
+                                                .foregroundColor(on ? .black : p.textMuted)
                                                 .padding(.horizontal, 14)
                                                 .frame(height: 32)
-                                                .background(on ? p.accent : p.cardFill)
+                                                .background(on ? Color.white : Color(hex: "141418"))
                                                 .clipShape(Capsule())
+                                                .overlay(Capsule().strokeBorder(on ? Color.clear : Color.white.opacity(0.07), lineWidth: 0.8))
                                         }
                                     }
                                 }
@@ -1671,7 +1655,7 @@ struct ArtistDetailView: View {
         }
         .scrollIndicators(.hidden)
         .background(ZSBackgroundView())
-        .navigationTitle(name)
+        .navigationTitle(resolvedNavTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task(id: id) { await load() }
@@ -1712,6 +1696,7 @@ struct ArtistDetailView: View {
     }
 
     private func load() async {
+        artist = nil
         isLoading = true
         error = nil
         do {
@@ -2041,8 +2026,21 @@ struct ArtistPickerSheet: View {
                                     Task { await openArtistRow(artist: artist, existingId: bid) }
                                 } label: {
                                     HStack(spacing: 12) {
-                                        CachedAsyncImage(urlString: sizedThumb(thumb, px: 160), cornerRadius: 24, isCircle: true)
-                                            .frame(width: 48, height: 48)
+                                        Group {
+                                            if !thumb.isEmpty {
+                                                CachedAsyncImage(urlString: sizedThumb(thumb, px: 160), cornerRadius: 24, isCircle: true)
+                                            } else {
+                                                Circle()
+                                                    .fill(Color(hex: "18181D"))
+                                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                                                    .overlay(
+                                                        Text(ArtistParser.initials(for: artist.name))
+                                                            .font(.system(size: 15, weight: .bold))
+                                                            .foregroundColor(.white)
+                                                    )
+                                            }
+                                        }
+                                        .frame(width: 48, height: 48)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(artist.name)
                                                 .font(.system(size: 16, weight: .semibold))
@@ -2413,11 +2411,12 @@ struct ZSWrappedSheet: View {
         } label: {
             Text(label)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(on ? .white : p.textSecondary)
+                .foregroundColor(on ? .black : p.textMuted)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
-                .background(on ? p.accent : p.cardFill)
+                .background(on ? Color.white : Color(hex: "141418"))
                 .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(on ? Color.clear : Color.white.opacity(0.07), lineWidth: 0.8))
         }
     }
 

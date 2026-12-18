@@ -409,9 +409,7 @@ struct HomeView: View {
             HStack(spacing: 10) {
                 switch entry {
                 case .liked:
-                    LinearGradient(colors: [p.accent, p.violet], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .frame(width: 54, height: 54)
-                        .overlay(Image(systemName: "heart.fill").font(.system(size: 19)).foregroundColor(.white))
+                    ZSCategoryTile(icon: "heart.fill", accentTint: .white, size: 54, cornerRadius: 0, iconSize: 19)
                 case .collection(let col):
                     CachedAsyncImage(
                         urlString: sizedThumb(col.thumbnail, px: 140),
@@ -539,28 +537,40 @@ struct HomeView: View {
             action()
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .bottomLeading) {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    VStack(alignment: .leading) {
-                        HStack {
-                            ZLogoGlyph()
-                                .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
-                                .frame(width: 15, height: 15)
+                    ZStack(alignment: .bottomLeading) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: p.isOLED
+                                        ? [Color(hex: "18181D"), Color(hex: "0E0E11")]
+                                        : colors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(p.isOLED ? 0.06 : 0.0), lineWidth: 1)
+                            )
+                        VStack(alignment: .leading) {
+                            HStack {
+                                ZLogoGlyph()
+                                    .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
+                                    .frame(width: 15, height: 15)
+                                Spacer()
+                                Image(systemName: icon)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(.white.opacity(0.9))
+                            }
                             Spacer()
-                            Image(systemName: icon)
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(.white.opacity(0.9))
+                            Text(title)
+                                .font(.system(size: 15.5, weight: .heavy))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                         }
-                        Spacer()
-                        Text(title)
-                            .font(.system(size: 15.5, weight: .heavy))
-                            .foregroundColor(.white)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                        .padding(11)
                     }
-                    .padding(11)
-                }
                 .frame(width: 148, height: 148)
                 .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
 
@@ -1358,17 +1368,19 @@ struct SearchView: View {
                         } label: {
                             Text(f.rawValue)
                                 .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundColor(filter == f ? .white : p.textSecondary)
+                                .foregroundColor(filter == f ? .black : p.textMuted)
                                 .padding(.horizontal, 15)
                                 .frame(height: 34)
                                 .background(
                                     ZStack {
                                         if filter == f {
                                             Capsule()
-                                                .fill(p.accent)
+                                                .fill(Color.white)
                                                 .matchedGeometryEffect(id: "searchFilterPill", in: searchAnimNS)
                                         } else {
-                                            Capsule().fill(p.cardFill)
+                                            Capsule()
+                                                .fill(Color(hex: "141418"))
+                                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
                                         }
                                     }
                                 )

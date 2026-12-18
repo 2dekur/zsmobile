@@ -46,16 +46,16 @@ struct ZSPalette: Equatable {
             return ZSPalette(
                 theme: .oled,
                 bg: .black,                                                // #000000 pure pixels off
-                surface: Color(hex: "0A0A0C"),                             // #0A0A0C
-                cardFill: Color.white.opacity(0.065),
-                cardFillStrong: Color.white.opacity(0.11),
+                surface: Color(hex: "0D0D10"),                             // #0D0D10
+                cardFill: Color(hex: "121215"),                            // #121215
+                cardFillStrong: Color(hex: "18181D"),                      // #18181D
                 accent: Color(red: 0.165, green: 0.357, blue: 0.941),      // #2A5BF0
                 accentLight: Color(red: 0.561, green: 0.690, blue: 1.000), // #8FB0FF
                 violet: Color(red: 0.478, green: 0.361, blue: 1.000),
                 textPrimary: Color(hex: "F5F5F7"),
                 textSecondary: Color(hex: "D4D4D8"),
-                textMuted: Color(hex: "A1A1AA"),
-                edge: Color.white.opacity(0.10),
+                textMuted: Color(hex: "8E8E93"),
+                edge: Color.white.opacity(0.065),
                 glassTint: Color.black.opacity(0.86),
                 glowTopLeft: .clear,
                 glowTopRight: .clear
@@ -275,12 +275,16 @@ extension View {
     ) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            let effectiveTint = tint ?? Color.black.opacity(0.62)
+            let effectiveTint = tint ?? Color.black.opacity(0.76)
             let base: Glass = interactive ? .regular.tint(effectiveTint).interactive() : .regular.tint(effectiveTint)
             if isCapsule {
-                self.glassEffect(base, in: Capsule(style: .continuous))
+                self
+                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.62)))
+                    .glassEffect(base, in: Capsule(style: .continuous))
             } else {
-                self.glassEffect(base, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                self
+                    .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.black.opacity(0.62)))
+                    .glassEffect(base, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         } else {
             self.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated))
@@ -288,6 +292,33 @@ extension View {
         #else
         self.background(LiquidGlassSurface(cornerRadius: cornerRadius, isElevated: isElevated))
         #endif
+    }
+}
+
+/// Sober OLED category artwork tile used across Library, Downloads and smart playlists.
+struct ZSCategoryTile: View {
+    let icon: String
+    var accentTint: Color = .white
+    var size: CGFloat = 52
+    var cornerRadius: CGFloat = 10
+    var iconSize: CGFloat = 21
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            shape.fill(
+                LinearGradient(
+                    colors: [Color(hex: "18181D"), Color(hex: "0E0E11")],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
+            Image(systemName: icon)
+                .font(.system(size: iconSize, weight: .medium))
+                .foregroundColor(accentTint)
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -385,8 +416,8 @@ actor ImageLoader {
     static let shared = ImageLoader()
     nonisolated static let memoryCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 600
-        c.totalCostLimit = 120 * 1024 * 1024
+        c.countLimit = 140
+        c.totalCostLimit = 64 * 1024 * 1024
         return c
     }()
 
@@ -394,7 +425,7 @@ actor ImageLoader {
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
 
     init() {
-        let cache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 220 * 1024 * 1024, diskPath: "zs_img_cache")
+        let cache = URLCache(memoryCapacity: 24 * 1024 * 1024, diskCapacity: 180 * 1024 * 1024, diskPath: "zs_img_cache")
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = cache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
@@ -415,7 +446,7 @@ actor ImageLoader {
         if let hit = Self.memoryCache.object(forKey: urlString as NSString) { return hit }
         if let localData = OfflineStore.localCoverData(for: urlString),
            let raw = UIImage(data: localData) {
-            let decoded = raw.preparingForDisplay() ?? raw
+            let decoded = await raw.byPreparingForDisplay() ?? raw
             Self.memoryCache.setObject(decoded, forKey: urlString as NSString, cost: localData.count)
             return decoded
         }
@@ -429,7 +460,7 @@ actor ImageLoader {
             guard let (data, _) = try? await session.data(for: req),
                   let raw = UIImage(data: data)
             else { return nil }
-            let decoded = raw.preparingForDisplay() ?? raw
+            let decoded = await raw.byPreparingForDisplay() ?? raw
             Self.memoryCache.setObject(decoded, forKey: urlString as NSString, cost: data.count)
             return decoded
         }

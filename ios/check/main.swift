@@ -470,7 +470,7 @@ precondition(featHans.resolvedArtists.map(\.name) == ["Dopebwoy", "Leto", "La Ma
 let colSingle26 = CollectionItem(id: "MPREs1", kind: .album, title: "Hans Kazan 2.0", subtitle: "Single · 2026")
 precondition(colSingle26.displaySubtitle == "Single · 2026", "displaySubtitle should not duplicate Album · Single: \(colSingle26.displaySubtitle)")
 precondition(DiscographyHelper.releaseTypeLabel(for: colSingle26) == "Single", "releaseTypeLabel failed")
-precondition(DiscographyHelper.relativeDateLabel(from: Date(), year: 2026) == "Aujourd'hui", "relativeDateLabel today failed")
+precondition(DiscographyHelper.relativeDateLabel(from: Date(), year: 2026) == "Sorti aujourd'hui", "relativeDateLabel today failed")
 let old2022Date = Calendar.current.date(byAdding: .year, value: -4, to: Date())!
 precondition(!DiscographyHelper.isWithinFreshnessWindow(date: old2022Date, year: 2022, maxDays: 30), "2022 release must fail freshness filter")
 precondition(!DiscographyHelper.isWithinFreshnessWindow(date: nil, year: 2022, maxDays: 30), "Undated 2022 release must fail freshness filter")
@@ -575,5 +575,53 @@ let hans20Atv = Track(
 let rankedHK = AudioVersionFilter.filterAndRankStudio([reyukUgc, russRemix, hans20Atv], query: "hans kazan le remix avec leto et la mano")
 precondition(rankedHK.first?.id == "v-cmwrv4gSE", "Hans Kazan 2.0 ATV must rank #1 over UGC and Russ remix: \(rankedHK.map(\.id))")
 precondition(!rankedHK.contains(where: { $0.id == "pSQa-HOYXMU" }), "Reyuk UGC clip should be filtered out")
+
+// 17. OLED Metadata, Strict Release Dates, Collab Dedup & Lossless Bitrate Routing (v0.0.10.4)
+let mergedCollab = ArtistParser.merge([
+    [TrackArtist(name: "PLK & Hamza", browseId: nil)],
+    [TrackArtist(name: "Hamza", browseId: "UC_HAMZA")],
+])
+precondition(mergedCollab.map(\.name) == ["PLK", "Hamza"] && mergedCollab[1].browseId == "UC_HAMZA", "ArtistParser.merge collab dedup failed: \(mergedCollab)")
+
+let calCheck = Calendar.current
+let todayRef = Date()
+let yesterdayRef = calCheck.date(byAdding: .day, value: -1, to: todayRef)!
+let threeDaysAgoRef = calCheck.date(byAdding: .day, value: -3, to: todayRef)!
+precondition(DiscographyHelper.isReleasedToday(date: todayRef, subtitle: "", now: todayRef), "isReleasedToday must match exact today")
+precondition(!DiscographyHelper.isReleasedToday(date: yesterdayRef, subtitle: "", now: todayRef), "isReleasedToday must reject yesterday")
+precondition(!DiscographyHelper.isReleasedToday(date: threeDaysAgoRef, subtitle: "", now: todayRef), "isReleasedToday must reject 3 days ago")
+precondition(!DiscographyHelper.isReleasedToday(date: nil, subtitle: "Single · 2026", now: todayRef), "isReleasedToday must reject undated Single 2026")
+precondition(DiscographyHelper.isRecentDrop(subtitle: "Single · 2026", year: curYr, isTopItem: true, now: todayRef) == .none, "Undated current-year single must not get fake today/new badge")
+precondition(DiscographyHelper.relativeDateLabel(from: yesterdayRef, year: curYr, now: todayRef) == "Sorti hier", "relativeDateLabel yesterday failed")
+let rel3 = DiscographyHelper.relativeDateLabel(from: threeDaysAgoRef, year: curYr, now: todayRef)
+precondition(rel3 == "Sorti vendredi" || rel3 == "Sorti il y a 3 jours", "relativeDateLabel 3 days failed: \(rel3)")
+
+let losslessStream = ResolvedStream(
+    formats: [
+        AudioFormat(itag: 140, url: URL(string: "https://example.com/140")!, codec: "AAC", kbps: 130, sampleRate: 44100, contentLength: 2000, isHLS: false),
+        AudioFormat(itag: 141, url: URL(string: "https://example.com/141")!, codec: "AAC", kbps: 256, sampleRate: 48000, contentLength: 4000, isHLS: false),
+        AudioFormat(itag: 901, url: URL(string: "https://example.com/flac")!, codec: "FLAC", kbps: 1411, sampleRate: 48000, contentLength: 18000, isHLS: false, bitDepth: 24),
+    ],
+    loudnessDb: -3.0,
+    expiresAt: Date().addingTimeInterval(3600)
+)
+let pickedLossless = YouTube.pickFormat(from: losslessStream, quality: .zs, isCellular: false, isConstrained: false)
+precondition(pickedLossless?.0.codec == "FLAC" && pickedLossless?.0.bitDepth == 24, "ZS Quality must prioritize lossless FLAC over AAC")
+
+let noFlacStream = ResolvedStream(
+    formats: [
+        AudioFormat(itag: 140, url: URL(string: "https://example.com/140")!, codec: "AAC", kbps: 130, sampleRate: 44100, contentLength: 2000, isHLS: false),
+        AudioFormat(itag: 141, url: URL(string: "https://example.com/141")!, codec: "AAC", kbps: 256, sampleRate: 48000, contentLength: 4000, isHLS: false),
+    ],
+    loudnessDb: -3.0,
+    expiresAt: Date().addingTimeInterval(3600)
+)
+let pickedHighAAC = YouTube.pickFormat(from: noFlacStream, quality: .zs, isCellular: false, isConstrained: false)
+precondition(pickedHighAAC?.0.itag == 141 && pickedHighAAC?.0.kbps == 256, "ZS Quality must pick 256 kbps over 130 kbps")
+
+let flacMeta = StreamMeta(requestedQuality: .zs, effectiveQuality: .zs, codec: "FLAC", kbps: 1411, sampleRate: 48000, itag: 901, loudnessDb: nil, networkLabel: "Wi-Fi", bitDepth: 24)
+precondition(flacMeta.honestBadgeText == "FLAC · 24-bit / 48 kHz", "honestBadgeText lossless failed: \(flacMeta.honestBadgeText)")
+let aacMeta = StreamMeta(requestedQuality: .zs, effectiveQuality: .zs, codec: "AAC", kbps: 256, sampleRate: 48000, itag: 141, loudnessDb: nil, networkLabel: "Wi-Fi")
+precondition(aacMeta.honestBadgeText == "AAC 256 kbps · 48 kHz", "honestBadgeText AAC failed: \(aacMeta.honestBadgeText)")
 
 print("all iOS core checks ok")

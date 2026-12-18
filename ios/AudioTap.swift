@@ -70,16 +70,15 @@ private func zsTapProcess(
 
     let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     let cfg = ctx.dsp.snapshot()
-    let activeEQ = cfg.eqEnabled || cfg.zsHiFiEnhancer
+    let activeEQ = cfg.eqEnabled
     if !activeEQ && !cfg.monoAudio {
         return
     }
 
     if cfg.version != ctx.cachedVersion {
         let baseBands = cfg.eqEnabled ? cfg.bandsDb : [0, 0, 0, 0, 0, 0]
-        let hifiCurve: [Double] = cfg.zsHiFiEnhancer ? [0.8, 0.3, 0.0, 0.0, 0.6, 1.4] : [0, 0, 0, 0, 0, 0]
         let mergedBands = (0..<6).map { idx in
-            (idx < baseBands.count ? baseBands[idx] : 0.0) + hifiCurve[idx]
+            idx < baseBands.count ? baseBands[idx] : 0.0
         }
         let bass = cfg.eqEnabled ? cfg.bassBoostDb : 0.0
         ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: mergedBands, bassBoostDb: bass, sampleRate: ctx.sampleRate)

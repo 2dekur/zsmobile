@@ -221,8 +221,8 @@ final class OfflineStore: ObservableObject {
         let tid = track.id
         let safeId = safeFileId(tid)
         let partURL = offlineDir.appendingPathComponent("\(safeId).part")
-        let audioName = "\(safeId).m4a"
-        let finalAudioURL = offlineDir.appendingPathComponent(audioName)
+        var audioName = "\(safeId).m4a"
+        var finalAudioURL = offlineDir.appendingPathComponent(audioName)
 
         defer {
             downloadTasks.removeValue(forKey: tid)
@@ -253,6 +253,11 @@ final class OfflineStore: ObservableObject {
                 isConstrained: false
             ), !fmt.isHLS else {
                 throw Failure("Aucun flux téléchargeable disponible")
+            }
+
+            if fmt.isLossless && fmt.codec.uppercased().contains("FLAC") {
+                audioName = "\(safeId).flac"
+                finalAudioURL = offlineDir.appendingPathComponent(audioName)
             }
 
             // Download audio stream with chunked progress
@@ -349,7 +354,8 @@ final class OfflineStore: ObservableObject {
                 audioBytes: received,
                 coverBytes: coverBytes,
                 lyricsBytes: lyricsBytes,
-                downloadedAt: Date()
+                downloadedAt: Date(),
+                bitDepth: fmt.bitDepth
             )
 
             entries.removeAll { $0.id == tid }

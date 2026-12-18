@@ -1,3 +1,4 @@
-- Recherche intelligente « remix / mots-clés » : extraction automatique des mots-clés principaux (ex. « hans kazan le remix avec leto et la mano » → remonte en #1 la version studio officielle Dopebwoy — Hans Kazan 2.0 (avec Leto et La Mano 1.9) sans clip/reupload)
-- Bascule studio ATV généralisée : l'écoute en streaming ET le téléchargement hors-ligne remplacent automatiquement tout clip officiel (OMV) d'un Single ou EP par sa piste studio ATV avec sa vraie durée
-- Détection renforcée des pochettes Art Track (yt3.googleusercontent.com) et du type vidéo sur les lignes de titres
+- Refonte OLED noir pur (#000000) : tuiles de catégories sobres (#121215), icône Téléchargements épurée sans cercle blanc opaque, pilules de filtres sobres et contraste homogène sur tous les écrans et modales
+- ZS Quality Lossless : priorité aux flux natifs les plus élevés (FLAC / ALAC, sinon AAC débit max sans se limiter à 130 kbps), zéro traitement forcé (normalisation et fondu désactivés) et badge honnête codec / débit / kHz
+- Sortie audio dynamique façon Spotify en bas du lecteur : icône et nom exact de l'appareil connecté (AirPods Pro, casque, enceinte, CarPlay, DAC USB, haut-parleur)
+- Correctifs métadonnées & fluidité 120 Hz : comparaison stricte de la date du jour pour SORTI AUJOURD'HUI, avatars distincts pour les feats, déduplication des collaborations (PLK & Hamza) et titre artiste toujours juste

@@ -122,14 +122,16 @@ final class ReleaseRadarStore: ObservableObject {
 
         async let globalNewReleasesTask = YouTube.newReleases()
 
-        await withTaskGroup(of: [ReleaseRadarItem].self) { group in
+        var hintsByArtist: [String: [ItunesHint]] = [:]
+
+        await withTaskGroup(of: (String, [ItunesHint], [ReleaseRadarItem]).self) { group in
             for target in targets {
                 group.addTask {
-                    guard !Task.isCancelled else { return [] }
+                    guard !Task.isCancelled else { return (target.id, [], []) }
                     async let pageTask = try? YouTube.artist(id: target.id, forceRefresh: forceRefresh)
                     async let hintsTask = Self.fetchItunesReleaseDates(artistName: target.name)
-                    guard let page = await pageTask else { return [] }
                     let hints = await hintsTask
+                    guard let page = await pageTask else { return (target.id, hints, []) }
                     let artistDisplay = page.name.isEmpty ? target.name : page.name
                     let discog = DiscographyHelper.categorize(artist: page, now: now)
 
@@ -215,10 +217,11 @@ final class ReleaseRadarStore: ObservableObject {
                             sortScore: sortEpoch
                         ))
                     }
-                    return out
+                    return (target.id, hints, out)
                 }
             }
-            for await chunk in group {
+            for await (tid, h, chunk) in group {
+                if !h.isEmpty { hintsByArtist[tid] = h }
                 collected.append(contentsOf: chunk)
             }
         }
@@ -232,17 +235,41 @@ final class ReleaseRadarStore: ObservableObject {
                 return !tNorm.isEmpty && subLower.contains(tNorm)
             }
             if let matchingTarget {
-                let yr = DiscographyHelper.extractYear(from: "\(col.title) \(col.subtitle)") ?? Calendar.current.component(.year, from: now)
+                let targetHints = hintsByArtist[matchingTarget.id] ?? []
+                let matchedHint = Self.matchHint(forTitle: col.title, in: targetHints)
+                let explicitDate = matchedHint?.date ?? DiscographyHelper.parseExplicitDate(from: col.subtitle, now: now)
+                let yr = explicitDate.map { Calendar.current.component(.year, from: $0) }
+                    ?? DiscographyHelper.extractYear(from: "\(col.title) \(col.subtitle)")
+                    ?? Calendar.current.component(.year, from: now)
+                let badge: ReleaseBadge = {
+                    if DiscographyHelper.isReleasedToday(date: explicitDate, subtitle: col.subtitle, now: now) {
+                        return .today
+                    }
+                    if let d = explicitDate {
+                        let days = Calendar.current.dateComponents(
+                            [.day],
+                            from: Calendar.current.startOfDay(for: d),
+                            to: Calendar.current.startOfDay(for: now)
+                        ).day ?? 99
+                        return (days >= 1 && days <= 6) ? .new : .none
+                    }
+                    return .none
+                }()
+                let sortEpoch: Int = {
+                    if let explicitDate { return Int(explicitDate.timeIntervalSince1970) }
+                    return Int(now.timeIntervalSince1970) - 20 * 86_400
+                }()
+                let cleanType = (matchedHint?.releaseType ?? DiscographyHelper.releaseTypeLabel(for: col)).ifEmpty { "Single" }
                 collected.append(ReleaseRadarItem(
                     id: col.id,
                     collection: col,
                     artistName: matchingTarget.name,
                     artistId: matchingTarget.id,
                     releaseYear: yr,
-                    releaseDate: now,
-                    releaseType: DiscographyHelper.releaseTypeLabel(for: col),
-                    badge: .today,
-                    sortScore: Int(now.timeIntervalSince1970) - 1800
+                    releaseDate: explicitDate,
+                    releaseType: cleanType,
+                    badge: badge,
+                    sortScore: sortEpoch
                 ))
             }
         }

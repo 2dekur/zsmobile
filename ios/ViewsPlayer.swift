@@ -298,7 +298,7 @@ struct MiniPlayerBar: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: 420)
-        .zsGlassSurface(cornerRadius: 18, isCapsule: false, interactive: true, tint: Color.black.opacity(p.isOLED ? 0.72 : 0.60), isElevated: true)
+        .zsGlassSurface(cornerRadius: 18, isCapsule: false, interactive: true, tint: Color.black.opacity(p.isOLED ? 0.80 : 0.72), isElevated: true)
         .offset(x: dragX)
         .gesture(
             DragGesture(minimumDistance: 20)
@@ -468,9 +468,9 @@ struct FullPlayerView: View {
                                 if let meta = player.streamMeta {
                                     let isOfflineStream = meta.networkLabel == "Hors-ligne"
                                     HStack(spacing: 6) {
-                                        Image(systemName: isOfflineStream ? "arrow.down.circle.fill" : (meta.effectiveQuality == .zs ? "sparkles" : "waveform"))
+                                        Image(systemName: isOfflineStream ? "arrow.down" : (meta.isLossless || meta.effectiveQuality == .zs ? "sparkles" : "waveform"))
                                             .font(.system(size: 11, weight: .bold))
-                                        Text((isOfflineStream ? "Hors-ligne · " : "") + "\(meta.effectiveQuality.title) · \(meta.codec) \(meta.kbps) kbps")
+                                        Text((isOfflineStream ? "Hors-ligne · " : "") + meta.honestBadgeText)
                                             .font(.system(size: 11.5, weight: .semibold))
                                             .lineLimit(1)
                                     }
@@ -570,8 +570,7 @@ struct FullPlayerView: View {
 
                             Spacer()
 
-                            AirPlayRouteButton(tintColor: UIColor(p.textMuted))
-                                .frame(width: 44, height: 44)
+                            DynamicAudioOutputButton(device: player.outputDevice, palette: p)
 
                             Spacer()
 
@@ -1147,6 +1146,42 @@ private struct SeekBar: View {
             )
         }
         .frame(height: 28)
+    }
+}
+
+private struct DynamicAudioOutputButton: View {
+    let device: AudioOutputDevice
+    let palette: ZSPalette
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 6) {
+                Image(systemName: device.symbolName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(device.isExternal ? palette.accentLight : palette.textMuted)
+                Text(device.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(device.isExternal ? palette.accentLight : palette.textMuted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .frame(maxWidth: 168)
+            .background(device.isExternal ? palette.accent.opacity(0.14) : Color(hex: "121215"))
+            .clipShape(Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    device.isExternal ? palette.accentLight.opacity(0.35) : Color.white.opacity(0.07),
+                    lineWidth: 0.8
+                )
+            )
+
+            AirPlayRouteButton(tintColor: .clear)
+                .frame(maxWidth: 168, height: 40)
+                .opacity(0.02)
+        }
+        .accessibilityLabel("Sortie audio : \(device.name)")
     }
 }
 

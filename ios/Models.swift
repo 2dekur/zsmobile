@@ -98,21 +98,51 @@ enum ArtistParser {
         return out
     }
 
+    static func initials(for name: String) -> String {
+        let parts = name.split { $0.isWhitespace || $0 == "." || $0 == "-" }.filter { !$0.isEmpty }
+        if parts.isEmpty { return "?" }
+        if parts.count == 1 { return String(parts[0].prefix(2)).uppercased() }
+        let first = parts[0].prefix(1)
+        let second = parts[1].prefix(1)
+        return "\(first)\(second)".uppercased()
+    }
+
+    private static func normalizedKey(_ name: String) -> String {
+        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func merge(_ lists: [[TrackArtist]]) -> [TrackArtist] {
         var result: [TrackArtist] = []
         var indexByKey: [String: Int] = [:]
+
+        func insertOne(_ rawName: String, browseId: String?) {
+            let cleanName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanName.isEmpty else { return }
+            let key = normalizedKey(cleanName)
+            guard !key.isEmpty else { return }
+            if let existingIdx = indexByKey[key] {
+                if (result[existingIdx].browseId ?? "").isEmpty, let bid = browseId, !bid.isEmpty {
+                    result[existingIdx] = TrackArtist(name: result[existingIdx].name, browseId: bid)
+                }
+            } else {
+                indexByKey[key] = result.count
+                result.append(TrackArtist(name: cleanName, browseId: browseId))
+            }
+        }
+
         for list in lists {
             for item in list {
                 let cleanName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !cleanName.isEmpty else { continue }
-                let key = cleanName.lowercased()
-                if let existingIdx = indexByKey[key] {
-                    if (result[existingIdx].browseId ?? "").isEmpty, let bid = item.browseId, !bid.isEmpty {
-                        result[existingIdx] = TrackArtist(name: result[existingIdx].name, browseId: bid)
+                let split = splitArtistNames(cleanName)
+                if split.count > 1 {
+                    for part in split {
+                        insertOne(part, browseId: nil)
                     }
                 } else {
-                    indexByKey[key] = result.count
-                    result.append(TrackArtist(name: cleanName, browseId: item.browseId))
+                    insertOne(cleanName, browseId: item.browseId)
                 }
             }
         }
@@ -781,26 +811,36 @@ enum DiscographyHelper {
         return item.kind == .album ? "Album" : item.kind.labelFR
     }
 
+    static func localDayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+    }
+
     static func isReleasedToday(date: Date?, subtitle: String, now: Date = Date()) -> Bool {
         if let date {
-            return Calendar.current.isDate(date, inSameDayAs: now)
+            return localDayKey(for: date) == localDayKey(for: now)
         }
-        let low = subtitle.lowercased()
-        return low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti aujourd")
+        if let parsed = parseExplicitDate(from: subtitle, now: now) {
+            return localDayKey(for: parsed) == localDayKey(for: now)
+        }
+        return false
     }
 
     static func relativeDateLabel(from date: Date?, year: Int?, now: Date = Date()) -> String {
         let cal = Calendar.current
         if let date {
+            if localDayKey(for: date, calendar: cal) == localDayKey(for: now, calendar: cal) {
+                return "Sorti aujourd'hui"
+            }
             let startDate = cal.startOfDay(for: date)
             let startNow = cal.startOfDay(for: now)
             let days = cal.dateComponents([.day], from: startDate, to: startNow).day ?? 0
-            if days <= 0 { return "Aujourd'hui" }
-            if days == 1 { return "Hier" }
-            if days < 7 { return "Il y a \(days) j" }
-            if days <= 30 {
-                let weeks = max(1, days / 7)
-                return "Il y a \(weeks) sem."
+            if days == 1 { return "Sorti hier" }
+            if days >= 2 && days <= 6 {
+                if cal.component(.weekday, from: date) == 6 {
+                    return "Sorti vendredi"
+                }
+                return "Sorti il y a \(days) jours"
             }
             return shortFRDateFormatter.string(from: date)
         }
@@ -827,21 +867,15 @@ enum DiscographyHelper {
     }
 
     static func isRecentDrop(subtitle: String, year: Int?, isTopItem: Bool, now: Date = Date()) -> ReleaseBadge {
-        let low = subtitle.lowercased()
-        let cal = Calendar.current
-        let currentYear = cal.component(.year, from: now)
-        let isFriday = cal.component(.weekday, from: now) == 6
-        let hasTodayWord = low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti")
-        let hasRecentWord = low.contains("nouveau") || low.contains("nouvelle") || low.contains("new")
-            || low.contains("hier") || low.contains("il y a") || low.contains("semaine")
-        if hasTodayWord {
-            return .today
-        }
-        if hasRecentWord {
-            return isFriday ? .today : .new
-        }
-        if isTopItem, let year, year >= currentYear {
-            return isFriday ? .today : .new
+        if let explicit = parseExplicitDate(from: subtitle, now: now) {
+            if localDayKey(for: explicit) == localDayKey(for: now) {
+                return .today
+            }
+            let cal = Calendar.current
+            let days = cal.dateComponents([.day], from: cal.startOfDay(for: explicit), to: cal.startOfDay(for: now)).day ?? 99
+            if days >= 1 && days <= 6 {
+                return .new
+            }
         }
         return .none
     }
@@ -1010,7 +1044,7 @@ enum AudioQuality: String, CaseIterable, Codable, Identifiable, Sendable {
         case .auto: return "~22–70 Mo/h · S'adapte au réseau (Wi-Fi / 4G-5G)"
         case .low: return "~22 Mo/h · AAC ~48 kbps (données réduites)"
         case .normal: return "~58 Mo/h · AAC 128 kbps (équilibré)"
-        case .zs: return "~60–115 Mo/h · AAC max + Mastering ZS Hi-Fi"
+        case .zs: return "~60–350 Mo/h · Lossless ou débit max natif · Signal direct pur"
         }
     }
 }
@@ -1025,6 +1059,12 @@ struct AudioFormat: Hashable, Sendable {
     let isHLS: Bool
     let userAgent: String
     let durationSeconds: Double?
+    let bitDepth: Int?
+
+    var isLossless: Bool {
+        let u = codec.uppercased()
+        return u.contains("FLAC") || u.contains("ALAC")
+    }
 
     init(
         itag: Int,
@@ -1035,7 +1075,8 @@ struct AudioFormat: Hashable, Sendable {
         contentLength: Int64,
         isHLS: Bool,
         userAgent: String = "",
-        durationSeconds: Double? = nil
+        durationSeconds: Double? = nil,
+        bitDepth: Int? = nil
     ) {
         self.itag = itag
         self.url = url
@@ -1046,6 +1087,7 @@ struct AudioFormat: Hashable, Sendable {
         self.isHLS = isHLS
         self.userAgent = userAgent
         self.durationSeconds = durationSeconds
+        self.bitDepth = bitDepth
     }
 }
 
@@ -1077,12 +1119,54 @@ struct StreamMeta: Hashable, Sendable {
     let itag: Int
     let loudnessDb: Double?
     let networkLabel: String
+    let bitDepth: Int?
+
+    init(
+        requestedQuality: AudioQuality,
+        effectiveQuality: AudioQuality,
+        codec: String,
+        kbps: Int,
+        sampleRate: Int,
+        itag: Int,
+        loudnessDb: Double?,
+        networkLabel: String,
+        bitDepth: Int? = nil
+    ) {
+        self.requestedQuality = requestedQuality
+        self.effectiveQuality = effectiveQuality
+        self.codec = codec
+        self.kbps = kbps
+        self.sampleRate = sampleRate
+        self.itag = itag
+        self.loudnessDb = loudnessDb
+        self.networkLabel = networkLabel
+        self.bitDepth = bitDepth
+    }
+
+    var isLossless: Bool {
+        let u = codec.uppercased()
+        return u.contains("FLAC") || u.contains("ALAC")
+    }
+
+    var honestBadgeText: String {
+        let rateKhz = sampleRate > 0
+            ? String(format: "%.1f", Double(sampleRate) / 1000.0).replacingOccurrences(of: ".0", with: "")
+            : nil
+        if isLossless {
+            let depth = bitDepth ?? (sampleRate > 48000 ? 24 : 16)
+            if let rateKhz {
+                return "\(codec) · \(depth)-bit / \(rateKhz) kHz"
+            }
+            return "\(codec) · \(depth)-bit"
+        }
+        let kb = kbps > 0 ? " \(kbps) kbps" : ""
+        let rate = rateKhz.map { " · \($0) kHz" } ?? ""
+        return "\(codec)\(kb)\(rate)"
+    }
 
     var summaryLine: String {
-        let rate = sampleRate > 0 ? " · \(String(format: "%.1f", Double(sampleRate) / 1000.0).replacingOccurrences(of: ".0", with: "")) kHz" : ""
         let autoTag = requestedQuality == .auto ? " (Auto)" : ""
-        let kb = kbps > 0 ? " \(kbps) kbps" : ""
-        return "\(effectiveQuality.title)\(autoTag) · \(codec)\(kb)\(rate)"
+        return "\(effectiveQuality.title)\(autoTag) · \(honestBadgeText)"
     }
 }
 
@@ -1205,6 +1289,7 @@ struct OfflineTrackEntry: Identifiable, Codable, Hashable, Sendable {
     let coverBytes: Int64
     let lyricsBytes: Int64
     let downloadedAt: Date
+    let bitDepth: Int?
 
     var totalBytes: Int64 {
         max(0, audioBytes) + max(0, coverBytes) + max(0, lyricsBytes)
@@ -1222,7 +1307,8 @@ struct OfflineTrackEntry: Identifiable, Codable, Hashable, Sendable {
         audioBytes: Int64 = 0,
         coverBytes: Int64 = 0,
         lyricsBytes: Int64 = 0,
-        downloadedAt: Date = Date()
+        downloadedAt: Date = Date(),
+        bitDepth: Int? = nil
     ) {
         self.track = track
         self.audioFileName = audioFileName
@@ -1236,6 +1322,7 @@ struct OfflineTrackEntry: Identifiable, Codable, Hashable, Sendable {
         self.coverBytes = coverBytes
         self.lyricsBytes = lyricsBytes
         self.downloadedAt = downloadedAt
+        self.bitDepth = bitDepth
     }
 }
 
