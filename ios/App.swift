@@ -138,17 +138,17 @@ private struct FloatingDockOverlay: View {
 
     var body: some View {
         Group {
-            // Bottom gradient scrim so scrolling content dissolves gently behind the floating dock
+            // Soft bottom feather so scrolling artwork & content pass visibly behind the floating Liquid Glass dock
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: theme.palette.bg.opacity(0.88), location: 0.35),
-                    .init(color: theme.palette.bg, location: 0.72),
+                    .init(color: theme.palette.bg.opacity(0.18), location: 0.55),
+                    .init(color: theme.palette.bg.opacity(0.48), location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: player.current != nil ? 172 : 110)
+            .frame(height: player.current != nil ? 128 : 84)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
 

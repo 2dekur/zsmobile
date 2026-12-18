@@ -1,2 +1,2 @@
-- Lecteur plein écran épuré : affiche uniquement le badge « ZS Quality » quand actif (aucune donnée technique superflue sur les autres modes) pour une interface plus respirable
-- Liquid Glass translucide adaptatif : finitions verre fumé optimisées pour le mode sombre pur OLED et verre saphir translucide pour le thème Zsound Bleu sur la barre d'onglets, le mini-lecteur, les catégories, les pilules et le sélecteur de sortie audio
+- Lecteur plein écran encore plus respirable et épuré : suppression du point vert sur les périphériques audio connectés et du texte supérieur superflu, avec signature bleue Zsound unifiée (progression, favoris, aléatoire, répétition, badge ZS Quality, sortie audio)
+- Liquid Glass nettement plus visible : verre cristallin translucide avec reflets spéculaires et bordures biseautées lumineuses sur la barre d'onglets, le mini-lecteur, les catégories et les pilules de filtres (suppression du voile noir opaque en bas de l'écran)

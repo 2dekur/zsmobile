@@ -23,13 +23,39 @@ struct FloatingLiquidTabBar: View {
 
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
+            let barShape = Capsule(style: .continuous)
             GlassEffectContainer(spacing: 12) {
                 tabBarContent(p: p, tabs: tabs, nativeGlass: true)
                     .frame(height: barHeight)
                     .frame(maxWidth: 420)
                     .glassEffect(
-                        .regular.tint(p.isOLED ? Color(hex: "16161E").opacity(0.30) : Color(hex: "12244D").opacity(0.36)).interactive(),
-                        in: Capsule(style: .continuous)
+                        .regular.tint(p.isOLED ? Color.white.opacity(0.06) : p.accent.opacity(0.18)).interactive(),
+                        in: barShape
+                    )
+                    .overlay(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.18),
+                                Color.white.opacity(0.04),
+                                .clear,
+                                p.accentLight.opacity(0.10),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .clipShape(barShape)
+                        .allowsHitTesting(false)
+                    )
+                    .overlay(
+                        barShape.strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.44), Color.white.opacity(0.09), p.accentLight.opacity(0.28)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.85
+                        )
+                        .allowsHitTesting(false)
                     )
                     .scaleEffect(isDragging ? 1.018 : 1.0)
                     .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isDragging)
@@ -70,15 +96,23 @@ struct FloatingLiquidTabBar: View {
                 if nativeGlass {
                     #if compiler(>=6.2)
                     if #available(iOS 26.0, *) {
+                        let lensShape = Capsule(style: .continuous)
                         Color.clear
                             .frame(width: lensW, height: lensH)
                             .glassEffect(
-                                .regular.tint(
-                                    p.isOLED
-                                        ? Color.white.opacity(isDragging ? 0.22 : 0.12)
-                                        : p.accent.opacity(isDragging ? 0.34 : 0.22)
-                                ).interactive(),
-                                in: Capsule(style: .continuous)
+                                .regular.tint(p.accent.opacity(isDragging ? 0.42 : 0.28)).interactive(),
+                                in: lensShape
+                            )
+                            .overlay(
+                                lensShape.strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.50), p.accentLight.opacity(0.34), Color.white.opacity(0.14)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.75
+                                )
+                                .allowsHitTesting(false)
                             )
                             .glassEffectID("tabLens", in: tabGlassNS)
                             .offset(x: lensX - width / 2)
@@ -305,7 +339,7 @@ struct MiniPlayerBar: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: 420)
-        .zsGlassSurface(cornerRadius: 20, isCapsule: false, interactive: true, isElevated: true)
+        .zsGlassSurface(cornerRadius: 22, isCapsule: false, interactive: true, isElevated: true)
         .offset(x: dragX)
         .gesture(
             DragGesture(minimumDistance: 20)
@@ -349,7 +383,7 @@ struct FullPlayerView: View {
         let p = theme.palette
         let activeGlow = ambientColor ?? Color(hex: "1C1C24")
         GeometryReader { geo in
-            let artSide = min(geo.size.width - 48, max(200, geo.size.height * 0.38))
+            let artSide = min(geo.size.width - 56, max(210, geo.size.height * 0.37))
             Group {
                 if let track {
                     VStack(spacing: 0) {
@@ -358,7 +392,7 @@ struct FullPlayerView: View {
                             .frame(width: 36, height: 4)
                             .padding(.top, 10)
 
-                        // Top Bar (breathable, balanced)
+                        // Top Bar (calm, minimal, breathable)
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -370,17 +404,11 @@ struct FullPlayerView: View {
                                     .frame(width: 44, height: 44)
                             }
 
-                            VStack(spacing: 2) {
-                                Text("LECTURE DEPUIS")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .tracking(1.0)
-                                    .foregroundColor(.white.opacity(0.55))
-                                Text(player.source?.title ?? "Zsound")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(.white.opacity(0.95))
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
+                            Text(player.source?.title ?? "Zsound")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white.opacity(0.66))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
 
                             Button {
                                 Haptics.light()
@@ -395,7 +423,7 @@ struct FullPlayerView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 4)
 
-                        Spacer(minLength: 16)
+                        Spacer(minLength: 20)
 
                         // Center Stage: Synchronized Swipeable Artwork <-> Synced Lyrics
                         ZStack {
@@ -420,12 +448,12 @@ struct FullPlayerView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: max(artSide + 16, 224))
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 28)
 
-                        Spacer(minLength: 18)
+                        Spacer(minLength: 24)
 
-                        // Metadata + Interactive Actions + Harmonious Technical Pills
-                        VStack(alignment: .leading, spacing: 10) {
+                        // Metadata + Interactive Actions + Zsound Blue Minimal Pills
+                        VStack(alignment: .leading, spacing: 12) {
                             HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     MarqueeText(
@@ -469,7 +497,7 @@ struct FullPlayerView: View {
                                     } label: {
                                         Image(systemName: library.isLiked(track.id) ? "heart.fill" : "heart")
                                             .font(.system(size: 23, weight: .medium))
-                                            .foregroundColor(library.isLiked(track.id) ? Color(hex: "4ADE80") : .white.opacity(0.88))
+                                            .foregroundColor(library.isLiked(track.id) ? p.accentLight : .white.opacity(0.86))
                                             .frame(width: 44, height: 44)
                                     }
                                     .buttonStyle(PressScaleStyle(scale: 0.85))
@@ -503,14 +531,15 @@ struct FullPlayerView: View {
                                         HStack(spacing: 5) {
                                             Image(systemName: "sparkles")
                                                 .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundColor(p.accentLight)
                                             Text("ZS Quality")
                                                 .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(.white.opacity(0.95))
                                                 .lineLimit(1)
                                         }
-                                        .foregroundColor(.white.opacity(0.92))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 5)
-                                        .zsDarkLiquidGlass(isCapsule: true)
+                                        .zsDarkLiquidGlass(isCapsule: true, tint: p.accent.opacity(0.18), borderOpacity: 0.24)
                                     }
                                     .accessibilityLabel("ZS Quality")
                                 }
@@ -535,10 +564,10 @@ struct FullPlayerView: View {
                                     let isCustom = abs(library.playbackSpeed - 1.0) > 0.01
                                     Text(speedLabel(library.playbackSpeed))
                                         .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                                        .foregroundColor(isCustom ? .black : .white.opacity(0.86))
+                                        .foregroundColor(isCustom ? .white : .white.opacity(0.86))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(isCustom ? Color.white : Color.clear)
+                                        .background(isCustom ? p.accent : Color.clear)
                                         .clipShape(Capsule())
                                         .modifier(ConditionalGlassCapsule(enabled: !isCustom))
                                 }
@@ -546,14 +575,14 @@ struct FullPlayerView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 26)
 
                         // Seek Scrubber (isolated on PlaybackClock so 0.25s ticks never redraw cover/backdrop)
                         FullPlayerSeekSection { targetTime in
                             player.seek(to: targetTime)
                         }
-                        .padding(.horizontal, 24)
-                        .padding(.top, 18)
+                        .padding(.horizontal, 26)
+                        .padding(.top, 20)
 
                         // Main Transport Controls (isolated subview with 48pt+ hit targets & spring physics)
                         FullPlayerTransportBar(
@@ -567,8 +596,8 @@ struct FullPlayerView: View {
                             onNext: { player.next() },
                             onCycleRepeat: { player.cycleRepeat() }
                         )
-                        .padding(.horizontal, 20)
-                        .padding(.top, 18)
+                        .padding(.horizontal, 22)
+                        .padding(.top, 22)
 
                         // Bottom Action Bar: Lyrics, Functional AirPlay Route Picker, Sleep Timer, Queue
                         HStack(spacing: 8) {
@@ -581,9 +610,9 @@ struct FullPlayerView: View {
                             } label: {
                                 Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
                                     .font(.system(size: 19, weight: .medium))
-                                    .foregroundColor(showLyrics ? .white : .white.opacity(0.58))
+                                    .foregroundColor(showLyrics ? p.accentLight : .white.opacity(0.58))
                                     .frame(width: 44, height: 44)
-                                    .background(showLyrics ? Color.white.opacity(0.12) : Color.clear)
+                                    .background(showLyrics ? p.accent.opacity(0.16) : Color.clear)
                                     .clipShape(Circle())
                             }
 
@@ -600,15 +629,15 @@ struct FullPlayerView: View {
                                 ZStack(alignment: .topTrailing) {
                                     Image(systemName: (player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? "moon.zzz.fill" : "moon.zzz")
                                         .font(.system(size: 18, weight: .medium))
-                                        .foregroundColor((player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? .white : .white.opacity(0.58))
+                                        .foregroundColor((player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? p.accentLight : .white.opacity(0.58))
                                         .frame(width: 44, height: 44)
                                     if let rem = player.sleepRemainingText {
                                         Text(rem)
                                             .font(.system(size: 8.5, weight: .bold))
-                                            .foregroundColor(.black)
+                                            .foregroundColor(.white)
                                             .padding(.horizontal, 4)
                                             .padding(.vertical, 1)
-                                            .background(Color.white)
+                                            .background(p.accent)
                                             .clipShape(Capsule())
                                     }
                                 }
@@ -624,9 +653,9 @@ struct FullPlayerView: View {
                                     .frame(width: 44, height: 44)
                             }
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 18)
-                        .padding(.bottom, 12)
+                        .padding(.horizontal, 22)
+                        .padding(.top, 24)
+                        .padding(.bottom, 16)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
@@ -757,7 +786,7 @@ private struct FullPlayerArtworkStage: View {
         ZStack {
             CachedAsyncImage(
                 urlString: sizedThumb(track.thumbnail, px: 720),
-                cornerRadius: 16,
+                cornerRadius: 20,
                 fallbackURLString: sizedThumb(track.thumbnail, px: 140),
                 keepPreviousImage: false
             )
@@ -835,9 +864,9 @@ private struct FullPlayerTransportBar: View {
                 VStack(spacing: 4) {
                     Image(systemName: "shuffle")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(shuffle ? .white : .white.opacity(0.45))
+                        .foregroundColor(shuffle ? p.accentLight : .white.opacity(0.46))
                     Circle()
-                        .fill(Color(hex: "4ADE80"))
+                        .fill(p.accentLight)
                         .frame(width: 4.5, height: 4.5)
                         .scaleEffect(shuffle ? 1.0 : 0.01)
                         .opacity(shuffle ? 1 : 0)
@@ -879,6 +908,7 @@ private struct FullPlayerTransportBar: View {
                     Circle()
                         .fill(Color.white)
                         .frame(width: 68, height: 68)
+                        .shadow(color: p.accent.opacity(isPlaying ? 0.30 : 0.0), radius: 18, y: 0)
                         .shadow(color: .black.opacity(0.38), radius: 14, y: 5)
 
                     if isBuffering {
@@ -940,9 +970,9 @@ private struct FullPlayerTransportBar: View {
                 VStack(spacing: 4) {
                     Image(systemName: repeatMode == .one ? "repeat.1" : "repeat")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(repeatMode != .off ? .white : .white.opacity(0.45))
+                        .foregroundColor(repeatMode != .off ? p.accentLight : .white.opacity(0.46))
                     Circle()
-                        .fill(Color(hex: "4ADE80"))
+                        .fill(p.accentLight)
                         .frame(width: 4.5, height: 4.5)
                         .scaleEffect(repeatMode != .off ? 1.0 : 0.01)
                         .opacity(repeatMode != .off ? 1 : 0)
@@ -1143,7 +1173,7 @@ private struct SeekBar: View {
                     .frame(height: isDragging ? 6 : 4)
 
                 Capsule()
-                    .fill(Color.white)
+                    .fill(LinearGradient(colors: [p.accent, p.accentLight], startPoint: .leading, endPoint: .trailing))
                     .frame(width: width * clamped, height: isDragging ? 6 : 4)
 
                 Circle()
@@ -1215,15 +1245,10 @@ private struct DynamicAudioOutputButton: View {
             Haptics.light()
             pickerController.present()
         } label: {
-            HStack(spacing: 6) {
-                if device.isExternal {
-                    Circle()
-                        .fill(Color(hex: "4ADE80"))
-                        .frame(width: 6, height: 6)
-                }
+            HStack(spacing: 7) {
                 Image(systemName: device.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(device.isExternal ? .white : .white.opacity(0.76))
+                    .foregroundColor(device.isExternal ? palette.accentLight : .white.opacity(0.76))
                 Text(device.name)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(device.isExternal ? .white : .white.opacity(0.76))
@@ -1233,7 +1258,11 @@ private struct DynamicAudioOutputButton: View {
             .padding(.horizontal, 14)
             .frame(height: 36)
             .frame(maxWidth: 184)
-            .zsDarkLiquidGlass(isCapsule: true, borderOpacity: device.isExternal ? 0.24 : 0.16)
+            .zsDarkLiquidGlass(
+                isCapsule: true,
+                tint: device.isExternal ? palette.accent.opacity(0.18) : nil,
+                borderOpacity: device.isExternal ? 0.26 : 0.16
+            )
             .contentShape(Capsule())
         }
         .buttonStyle(PressScaleStyle(scale: 0.94))

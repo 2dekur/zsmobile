@@ -220,18 +220,17 @@ struct LiquidGlassSurface: View {
     var body: some View {
         let p = theme.palette
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let tintColor = accentTint ?? (p.isOLED ? Color(hex: "0E0E14") : Color(hex: "0B1836"))
-        let tintAlpha = p.isOLED ? 0.44 : 0.48
+        let tintOverlay = accentTint ?? (p.isOLED ? Color.white.opacity(0.08) : p.accent.opacity(0.18))
         shape
             .fill(.ultraThinMaterial)
-            .overlay(shape.fill(tintColor.opacity(tintAlpha)))
+            .overlay(shape.fill(tintOverlay))
             .overlay(
                 LinearGradient(
                     colors: [
-                        p.isOLED ? Color.white.opacity(0.15) : p.accentLight.opacity(0.20),
-                        Color.white.opacity(0.03),
+                        p.isOLED ? Color.white.opacity(0.24) : p.accentLight.opacity(0.28),
+                        Color.white.opacity(0.06),
                         .clear,
-                        p.accentLight.opacity(p.isOLED ? 0.04 : 0.08),
+                        p.accentLight.opacity(p.isOLED ? 0.10 : 0.14),
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -242,16 +241,16 @@ struct LiquidGlassSurface: View {
                 shape.strokeBorder(
                     LinearGradient(
                         colors: p.isOLED
-                            ? [Color.white.opacity(0.28), Color.white.opacity(0.06), Color.white.opacity(0.14)]
-                            : [Color.white.opacity(0.32), p.accentLight.opacity(0.24), Color.white.opacity(0.12)],
+                            ? [Color.white.opacity(0.42), Color.white.opacity(0.10), p.accentLight.opacity(0.24)]
+                            : [Color.white.opacity(0.48), p.accentLight.opacity(0.32), Color.white.opacity(0.16)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.85
+                    lineWidth: 0.95
                 )
             )
             .shadow(
-                color: Color.black.opacity(isElevated ? (p.isOLED ? 0.56 : 0.42) : 0),
+                color: Color.black.opacity(isElevated ? (p.isOLED ? 0.50 : 0.38) : 0),
                 radius: isElevated ? 18 : 0,
                 x: 0,
                 y: isElevated ? 8 : 0
@@ -269,20 +268,31 @@ struct ZSGlassSurfaceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let p = theme.palette
-        let effectiveTint = tint ?? (p.isOLED ? Color(hex: "16161E").opacity(0.30) : Color(hex: "12244D").opacity(0.36))
+        let effectiveTint = tint ?? (p.isOLED ? Color.white.opacity(0.06) : p.accent.opacity(0.18))
+        let sheenColors = [
+            Color.white.opacity(p.isOLED ? 0.18 : 0.22),
+            Color.white.opacity(0.04),
+            .clear,
+            p.accentLight.opacity(p.isOLED ? 0.08 : 0.12),
+        ]
         let rimColors = p.isOLED
-            ? [Color.white.opacity(0.24), Color.white.opacity(0.05), Color.white.opacity(0.14)]
-            : [Color.white.opacity(0.28), p.accentLight.opacity(0.20), Color.white.opacity(0.12)]
+            ? [Color.white.opacity(0.42), Color.white.opacity(0.09), p.accentLight.opacity(0.26)]
+            : [Color.white.opacity(0.48), p.accentLight.opacity(0.32), Color.white.opacity(0.14)]
 
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             let base: Glass = interactive ? .regular.tint(effectiveTint).interactive() : .regular.tint(effectiveTint)
             if isCapsule {
+                let shape = Capsule(style: .continuous)
                 content
-                    .glassEffect(base, in: Capsule(style: .continuous))
+                    .glassEffect(base, in: shape)
                     .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(LinearGradient(colors: rimColors, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.6)
+                        LinearGradient(colors: sheenColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+                    )
+                    .overlay(
+                        shape.strokeBorder(LinearGradient(colors: rimColors, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
                             .allowsHitTesting(false)
                     )
             } else {
@@ -290,7 +300,12 @@ struct ZSGlassSurfaceModifier: ViewModifier {
                 content
                     .glassEffect(base, in: shape)
                     .overlay(
-                        shape.strokeBorder(LinearGradient(colors: rimColors, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.6)
+                        LinearGradient(colors: sheenColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+                    )
+                    .overlay(
+                        shape.strokeBorder(LinearGradient(colors: rimColors, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
                             .allowsHitTesting(false)
                     )
             }
@@ -333,20 +348,19 @@ struct ZSDarkGlassModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let p = theme.palette
-        let baseTint = tint ?? (p.isOLED ? Color(hex: "1A1A22") : Color(hex: "183166"))
-        let nativeAlpha = p.isOLED ? 0.30 : 0.36
-        let fallbackAlpha = p.isOLED ? 0.46 : 0.48
+        let nativeTint = tint ?? (p.isOLED ? Color.white.opacity(0.09) : p.accent.opacity(0.20))
+        let fallbackTint = tint.map { $0.opacity(0.22) } ?? (p.isOLED ? Color.white.opacity(0.08) : p.accent.opacity(0.18))
         let specular = LinearGradient(
             colors: p.isOLED
-                ? [Color.white.opacity(0.14), Color.white.opacity(0.03), .clear]
-                : [p.accentLight.opacity(0.18), Color.white.opacity(0.04), .clear],
+                ? [Color.white.opacity(0.22), Color.white.opacity(0.06), .clear, p.accentLight.opacity(0.09)]
+                : [p.accentLight.opacity(0.26), Color.white.opacity(0.06), .clear, p.accentLight.opacity(0.14)],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
         let rim = LinearGradient(
             colors: p.isOLED
-                ? [Color.white.opacity(borderOpacity + 0.06), Color.white.opacity(0.05), Color.white.opacity(0.12)]
-                : [Color.white.opacity(borderOpacity + 0.10), p.accentLight.opacity(0.18), Color.white.opacity(0.10)],
+                ? [Color.white.opacity(max(0.38, borderOpacity + 0.22)), Color.white.opacity(0.09), p.accentLight.opacity(0.24)]
+                : [Color.white.opacity(max(0.44, borderOpacity + 0.26)), p.accentLight.opacity(0.32), Color.white.opacity(0.14)],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -356,29 +370,28 @@ struct ZSDarkGlassModifier: ViewModifier {
             if isCapsule {
                 let shape = Capsule(style: .continuous)
                 content
-                    .glassEffect(.regular.tint(baseTint.opacity(nativeAlpha)), in: shape)
+                    .glassEffect(.regular.tint(nativeTint), in: shape)
                     .overlay(specular.clipShape(shape).allowsHitTesting(false))
-                    .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
+                    .overlay(shape.strokeBorder(rim, lineWidth: 0.85).allowsHitTesting(false))
             } else {
                 let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 content
-                    .glassEffect(.regular.tint(baseTint.opacity(nativeAlpha)), in: shape)
+                    .glassEffect(.regular.tint(nativeTint), in: shape)
                     .overlay(specular.clipShape(shape).allowsHitTesting(false))
-                    .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
+                    .overlay(shape.strokeBorder(rim, lineWidth: 0.85).allowsHitTesting(false))
             }
         } else {
-            fallbackGlass(content: content, baseTint: baseTint, alpha: fallbackAlpha, specular: specular, rim: rim)
+            fallbackGlass(content: content, tintOverlay: fallbackTint, specular: specular, rim: rim)
         }
         #else
-        fallbackGlass(content: content, baseTint: baseTint, alpha: fallbackAlpha, specular: specular, rim: rim)
+        fallbackGlass(content: content, tintOverlay: fallbackTint, specular: specular, rim: rim)
         #endif
     }
 
     @ViewBuilder
     private func fallbackGlass(
         content: Content,
-        baseTint: Color,
-        alpha: Double,
+        tintOverlay: Color,
         specular: LinearGradient,
         rim: LinearGradient
     ) -> some View {
@@ -388,20 +401,20 @@ struct ZSDarkGlassModifier: ViewModifier {
                 .background(
                     shape
                         .fill(.ultraThinMaterial)
-                        .overlay(shape.fill(baseTint.opacity(alpha)))
+                        .overlay(shape.fill(tintOverlay))
                         .overlay(specular.clipShape(shape))
                 )
-                .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(rim, lineWidth: 0.85).allowsHitTesting(false))
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             content
                 .background(
                     shape
                         .fill(.ultraThinMaterial)
-                        .overlay(shape.fill(baseTint.opacity(alpha)))
+                        .overlay(shape.fill(tintOverlay))
                         .overlay(specular.clipShape(shape))
                 )
-                .overlay(shape.strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(rim, lineWidth: 0.85).allowsHitTesting(false))
         }
     }
 }
