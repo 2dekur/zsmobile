@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.10.2",
+          "buildVersion": "12",
+          "date": "2026-12-18",
+          "localizedDescription": "- Recherche & catalogue complets façon Spotify : prise en compte du « Meilleur résultat » Titre, expansion automatique des nouveaux Singles/Albums et recherche de secours sur les titres Art Track « - Topic » pour retrouver toutes les dernières sorties dès le jour J\n- Version studio audio prioritaire : détection native des clips officiels (OMV) vs pistes studio (ATV), filtrage automatique des clips dans la recherche et bascule transparente vers la version son studio à la lecture\n- Flux des sorties enrichi : intégration directe des sorties officielles de la semaine dans l'accueil et le Radar des sorties\n- Résolution audio multi-clients renforcée pour garantir la disponibilité des titres les plus récents",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.2/Zsound.ipa",
+          "size": 3200378,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.10.1",
           "buildVersion": "11",
           "date": "2026-12-17",
@@ -127,11 +136,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.10.1",
-      "versionDate": "2026-12-17",
-      "versionDescription": "- Radar des sorties corrigé : tri chronologique strict par date décroissante, fenêtre fraîcheur 30 jours sans vieux albums, type unique (Single / EP / Album) + date relative, vrais feats inclus et pull-to-refresh réel sans cache\n- Actions rapides dans le Radar : bouton Play direct et menu « ... » discret à la place de la silhouette\n- Page Single / Album façon Spotify (thème OLED Zsound) : dégradé ambiant extrait de la couleur dominante de la pochette vers #000000, titres et métadonnées alignés à gauche, mini-avatars empilés + artistes en feat cliquables et badge « Aujourd'hui · Dernière sortie »\n- Lecteur plein écran : défilement du titre long contenu proprement dans l'écran sans débordement latéral des boutons\n- Lisibilité & optimisation : fond flouté du mini-lecteur et de la barre d'onglets plus opaque, cache couleur dominante avec nettoyage mémoire et économie batterie",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.1/Zsound.ipa",
-      "size": 3159470
+      "version": "0.0.10.2",
+      "versionDate": "2026-12-18",
+      "versionDescription": "- Recherche & catalogue complets façon Spotify : prise en compte du « Meilleur résultat » Titre, expansion automatique des nouveaux Singles/Albums et recherche de secours sur les titres Art Track « - Topic » pour retrouver toutes les dernières sorties dès le jour J\n- Version studio audio prioritaire : détection native des clips officiels (OMV) vs pistes studio (ATV), filtrage automatique des clips dans la recherche et bascule transparente vers la version son studio à la lecture\n- Flux des sorties enrichi : intégration directe des sorties officielles de la semaine dans l'accueil et le Radar des sorties\n- Résolution audio multi-clients renforcée pour garantir la disponibilité des titres les plus récents",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.2/Zsound.ipa",
+      "size": 3200378
     }
   ],
   "news": []
