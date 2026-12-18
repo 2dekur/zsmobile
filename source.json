@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.11.2",
+          "buildVersion": "19",
+          "date": "2026-12-18",
+          "localizedDescription": "- Lecteur plein écran encore plus respirable et épuré : suppression du point vert sur les périphériques audio connectés et du texte supérieur superflu, avec signature bleue Zsound unifiée (progression, favoris, aléatoire, répétition, badge ZS Quality, sortie audio)\n- Liquid Glass nettement plus visible : verre cristallin translucide avec reflets spéculaires et bordures biseautées lumineuses sur la barre d'onglets, le mini-lecteur, les catégories et les pilules de filtres (suppression du voile noir opaque en bas de l'écran)",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11.2/Zsound.ipa",
+          "size": 3465639,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.11.1",
           "buildVersion": "18",
           "date": "2026-12-18",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.5/Zsound.ipa",
           "size": 1644191,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.4",
-          "buildVersion": "4",
-          "date": "2026-12-17",
-          "localizedDescription": "Vraie durée des morceaux et crossfade calibré sur la fin réelle, sélecteur multi-artistes façon Spotify avec album cliquable, cartes et sections éditoriales 100 % ZS sans texte doublé, ouverture auto du clavier sur Recherche, et Liquid Glass natif iOS 26+.",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.4/Zsound.ipa",
-          "size": 1609635,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.11.1",
+      "version": "0.0.11.2",
       "versionDate": "2026-12-18",
-      "versionDescription": "- Lecteur plein écran épuré : affiche uniquement le badge « ZS Quality » quand actif (aucune donnée technique superflue sur les autres modes) pour une interface plus respirable\n- Liquid Glass translucide adaptatif : finitions verre fumé optimisées pour le mode sombre pur OLED et verre saphir translucide pour le thème Zsound Bleu sur la barre d'onglets, le mini-lecteur, les catégories, les pilules et le sélecteur de sortie audio",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11.1/Zsound.ipa",
-      "size": 3461945
+      "versionDescription": "- Lecteur plein écran encore plus respirable et épuré : suppression du point vert sur les périphériques audio connectés et du texte supérieur superflu, avec signature bleue Zsound unifiée (progression, favoris, aléatoire, répétition, badge ZS Quality, sortie audio)\n- Liquid Glass nettement plus visible : verre cristallin translucide avec reflets spéculaires et bordures biseautées lumineuses sur la barre d'onglets, le mini-lecteur, les catégories et les pilules de filtres (suppression du voile noir opaque en bas de l'écran)",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11.2/Zsound.ipa",
+      "size": 3465639
     }
   ],
   "news": []
