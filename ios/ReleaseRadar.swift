@@ -140,7 +140,7 @@ final class ReleaseRadarStore: ObservableObject {
             guard !norm.isEmpty, !seenNames.contains(norm) else { continue }
             if Task.isCancelled { return }
             if let res = try? await YouTube.searchAll(rawName),
-               let artistCol = res.artists.first(where: { $0.id.hasPrefix("UC") }) ?? (res.top?.kind == .artist ? res.top : nil),
+               let artistCol = ArtistParser.bestArtistMatch(named: rawName, top: res.top, artists: res.artists),
                seenIds.insert(artistCol.id).inserted {
                 seenNames.insert(norm)
                 targets.append((artistCol.id, artistCol.title))
@@ -274,7 +274,11 @@ final class ReleaseRadarStore: ObservableObject {
                         id: enriched.id,
                         collection: enriched,
                         artistName: drop.artist,
-                        artistId: res.artists.first?.id ?? "",
+                        artistId: ArtistParser.bestArtistMatch(
+                            named: ArtistParser.splitArtistNames(drop.artist).first ?? drop.artist,
+                            top: res.top,
+                            artists: res.artists
+                        )?.id ?? "",
                         releaseYear: yr,
                         releaseDate: drop.releaseDate,
                         releaseType: drop.releaseType,

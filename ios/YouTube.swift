@@ -843,6 +843,11 @@ enum YouTube {
                 }
             }
         }
+        if let top, top.kind == .artist, !artists.contains(where: { $0.id == top.id }) {
+            artists.insert(top, at: 0)
+        }
+        var seenArtistIds = Set<String>()
+        artists = artists.filter { seenArtistIds.insert($0.id).inserted }
         return (top, topSong, songs, artists, albums, playlists)
     }
 

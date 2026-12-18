@@ -663,4 +663,110 @@ precondition(DiscographyHelper.fridayWeekKey(for: friDec18) == "2026-12-18", "fr
 precondition(DiscographyHelper.fridayWeekKey(for: satDec19) == "2026-12-18", "fridayWeekKey Sat failed")
 precondition(DiscographyHelper.fridayWeekKey(for: thuDec17) == "2026-12-11", "fridayWeekKey Thu failed")
 
+// 19. Multi-artist picker & parseSearchAll top-artist resolution (no duplicate avatars)
+let niskaSearchJSON: [String: Any] = [
+    "contents": [
+        "tabbedSearchResultsRenderer": [
+            "tabs": [[
+                "tabRenderer": [
+                    "content": [
+                        "sectionListRenderer": [
+                            "contents": [
+                                [
+                                    "musicCardShelfRenderer": [
+                                        "title": ["runs": [[
+                                            "text": "Niska",
+                                            "navigationEndpoint": ["browseEndpoint": ["browseId": "UC2ISePqOr39OQ90kNN1WLjA"]],
+                                        ]]],
+                                        "subtitle": ["runs": [["text": "Artiste"]]],
+                                        "thumbnail": ["musicThumbnailRenderer": ["thumbnail": ["thumbnails": [
+                                            ["url": "https://yt3.googleusercontent.com/niska=w120-h120-p-l90-rj"]
+                                        ]]]],
+                                    ]
+                                ],
+                                [
+                                    "itemSectionRenderer": [
+                                        "contents": [
+                                            [
+                                                "musicResponsiveListItemRenderer": [
+                                                    "navigationEndpoint": ["browseEndpoint": [
+                                                        "browseId": "UCBNTNHPngOpC-yeC8VpAPJQ",
+                                                        "browseEndpointContextSupportedConfigs": [
+                                                            "browseEndpointContextMusicConfig": ["pageType": "MUSIC_PAGE_TYPE_ARTIST"]
+                                                        ],
+                                                    ]],
+                                                    "flexColumns": [
+                                                        ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "Ninho"]]]]],
+                                                        ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "Artiste"]]]]],
+                                                    ],
+                                                    "thumbnail": ["musicThumbnailRenderer": ["thumbnail": ["thumbnails": [
+                                                        ["url": "https://yt3.googleusercontent.com/ninho=w120-h120-l90-rj"]
+                                                    ]]]],
+                                                ]
+                                            ],
+                                            [
+                                                "musicResponsiveListItemRenderer": [
+                                                    "navigationEndpoint": ["browseEndpoint": [
+                                                        "browseId": "UCfUa7vrSP4lQFBC7iGGVOSA",
+                                                        "browseEndpointContextSupportedConfigs": [
+                                                            "browseEndpointContextMusicConfig": ["pageType": "MUSIC_PAGE_TYPE_ARTIST"]
+                                                        ],
+                                                    ]],
+                                                    "flexColumns": [
+                                                        ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "Klas Wahl and Anders Niska"]]]]],
+                                                        ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "Artiste"]]]]],
+                                                    ],
+                                                    "thumbnail": ["musicThumbnailRenderer": ["thumbnail": ["thumbnails": [
+                                                        ["url": "https://yt3.googleusercontent.com/klas=w120-h120-l90-rj"]
+                                                    ]]]],
+                                                ]
+                                            ],
+                                        ]
+                                    ]
+                                ],
+                            ]
+                        ]
+                    ]
+                ]
+            ]]
+        ]
+    ]
+]
+let parsedNiska = YouTube.parseSearchAll(niskaSearchJSON)
+precondition(parsedNiska.top?.id == "UC2ISePqOr39OQ90kNN1WLjA", "parseSearchAll top Niska failed")
+precondition(parsedNiska.artists.first?.id == "UC2ISePqOr39OQ90kNN1WLjA", "parseSearchAll must include top artist at index 0")
+precondition(
+    ArtistParser.bestArtistMatch(named: "Niska", top: parsedNiska.top, artists: parsedNiska.artists)?.id == "UC2ISePqOr39OQ90kNN1WLjA",
+    "bestArtistMatch must resolve Niska to UC2ISePqOr39OQ90kNN1WLjA"
+)
+let ninhoColOnly = CollectionItem(id: "UCBNTNHPngOpC-yeC8VpAPJQ", kind: .artist, title: "Ninho", subtitle: "Artiste", thumbnail: "https://yt3.googleusercontent.com/ninho=w120-h120-l90-rj")
+let klasColOnly = CollectionItem(id: "UCfUa7vrSP4lQFBC7iGGVOSA", kind: .artist, title: "Klas Wahl and Anders Niska", subtitle: "Artiste", thumbnail: "https://yt3.googleusercontent.com/klas=w120-h120-l90-rj")
+precondition(
+    ArtistParser.bestArtistMatch(named: "Niska", top: nil, artists: [ninhoColOnly, klasColOnly]) == nil,
+    "bestArtistMatch must NEVER fall back to Ninho or unrelated artist"
+)
+precondition(
+    ArtistParser.canonicalThumbKey("https://yt3.googleusercontent.com/abc=w120-h120-p-l90-rj")
+        == ArtistParser.canonicalThumbKey("https://yt3.googleusercontent.com/abc=w1080-h1080-l90-rj"),
+    "canonicalThumbKey must normalize Google image resize suffixes"
+)
+precondition(
+    ArtistParser.namesMatch("La Mano 1.9", "La Mano 19") && ArtistParser.namesMatch("Niska - Topic", "Niska"),
+    "namesMatch failed for punctuation or Topic suffix"
+)
+let mamanTrack = Track(
+    id: "maman-vid",
+    title: "Maman ne le sait pas (avec Niska)",
+    artist: "Ninho",
+    artistId: "UCBNTNHPngOpC-yeC8VpAPJQ",
+    artists: [TrackArtist(name: "Ninho", browseId: "UCBNTNHPngOpC-yeC8VpAPJQ")]
+)
+let mamanArtists = mamanTrack.resolvedArtists
+precondition(
+    mamanArtists.count == 2
+        && mamanArtists[0].name == "Ninho" && mamanArtists[0].browseId == "UCBNTNHPngOpC-yeC8VpAPJQ"
+        && mamanArtists[1].name == "Niska" && mamanArtists[1].browseId == nil,
+    "Maman ne le sait pas resolvedArtists mismatch: \(mamanArtists)"
+)
+
 print("all iOS core checks ok")

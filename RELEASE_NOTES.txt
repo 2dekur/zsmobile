@@ -1,6 +1,3 @@
-- Liquid Glass sombre OLED : finition verre teinté #121215 avec reflet spéculaire subtil et bordure 0.5pt sur les tuiles de la Bibliothèque, les cartes Conçu pour toi, les pilules de filtre et la sortie audio du lecteur
-- Sorties du vendredi (18/12/2026) : rafraîchissement automatique chaque vendredi avec dates de sortie vérifiées (tri décroissant strict sans vieux projets) et correction de la barre supérieure de l'Accueil sous l'heure
-- Moteur audio maison bestaudio : extraction native multi-clients sans ré-encodage avec cache partagé, préchargement intelligent et badge qualité réel (codec / débit / kHz)
-- Zéro clip ni doublon : filtrage strict des clips vidéo/miniatures 16:9 et dédoublonnage (titre nettoyé, artiste principal, durée ± 3 s) dans la recherche, les albums, les playlists et les radios
-- Égaliseur automatique : bouton retiré du lecteur plein écran, preset réglé dans Réglages appliqué automatiquement à chaque titre (en cours, suivant, file et hors-ligne)
-- Persistance après réinstallation : sauvegarde automatique Keychain / iCloud Keychain + export/import .zsound (likes, playlists, EQ, réglages, historique et liste des titres hors-ligne à retélécharger en un tap)
+- Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)
+- Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties
+- Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible

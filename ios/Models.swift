@@ -148,6 +148,82 @@ enum ArtistParser {
         }
         return result
     }
+
+    static func canonicalName(_ name: String) -> String {
+        let stripped = stripArtistSuffixes(name)
+        let folded = stripped.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+        let cleaned = folded.unicodeScalars.map { scalar -> Character in
+            CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : " "
+        }
+        return String(cleaned)
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+
+    static func compactName(_ name: String) -> String {
+        canonicalName(name).replacingOccurrences(of: " ", with: "")
+    }
+
+    private static func stripArtistSuffixes(_ name: String) -> String {
+        var out = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffixes = [" - topic", " topic", " official"]
+        var changed = true
+        while changed {
+            changed = false
+            let lower = out.lowercased()
+            for suffix in suffixes where lower.hasSuffix(suffix) {
+                let endIdx = out.index(out.endIndex, offsetBy: -suffix.count)
+                out = String(out[..<endIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                changed = true
+                break
+            }
+        }
+        return out
+    }
+
+    static func namesMatch(_ a: String, _ b: String) -> Bool {
+        let ca = canonicalName(a)
+        let cb = canonicalName(b)
+        guard !ca.isEmpty, !cb.isEmpty else { return false }
+        if ca == cb { return true }
+        let compA = compactName(a)
+        let compB = compactName(b)
+        return !compA.isEmpty && compA == compB
+    }
+
+    static func bestArtistMatch(named target: String, top: CollectionItem?, artists: [CollectionItem]) -> CollectionItem? {
+        let targetCanonical = canonicalName(target)
+        guard !targetCanonical.isEmpty else { return nil }
+
+        var candidates: [CollectionItem] = []
+        var seenIds = Set<String>()
+        if let top, top.kind == .artist, seenIds.insert(top.id).inserted {
+            candidates.append(top)
+        }
+        for col in artists where col.kind == .artist {
+            if seenIds.insert(col.id).inserted {
+                candidates.append(col)
+            }
+        }
+
+        if let exact = candidates.first(where: { canonicalName($0.title) == targetCanonical }) {
+            return exact
+        }
+        return candidates.first(where: { namesMatch($0.title, target) })
+    }
+
+    static func canonicalThumbKey(_ url: String) -> String {
+        var trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return "" }
+        if let qIdx = trimmed.firstIndex(of: "?") {
+            trimmed = String(trimmed[..<qIdx])
+        }
+        if let range = trimmed.range(of: "=[ws]\\d+", options: .regularExpression) {
+            trimmed = String(trimmed[..<range.lowerBound])
+        }
+        return trimmed
+    }
 }
 
 struct Track: Identifiable, Codable, Hashable, Sendable {

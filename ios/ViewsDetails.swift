@@ -153,13 +153,10 @@ final class NavigationCoordinator: ObservableObject {
             return
         }
         Task {
-            if let res = try? await YouTube.searchAll(credit.name) {
-                let match = res.artists.first { $0.title.caseInsensitiveCompare(credit.name) == .orderedSame }
-                    ?? res.artists.first
-                if let col = match {
-                    openArtist(id: col.id, name: col.title)
-                    return
-                }
+            if let res = try? await YouTube.searchAll(credit.name),
+               let col = ArtistParser.bestArtistMatch(named: credit.name, top: res.top, artists: res.artists) {
+                openArtist(id: col.id, name: col.title)
+                return
             }
         }
     }
@@ -701,18 +698,36 @@ struct CollectionDetailView: View {
                         if !credits.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
-                                    // Stacked circular mini-avatars
-                                    HStack(spacing: -7) {
-                                        ForEach(Array(credits.prefix(4).enumerated()), id: \.element.id) { idx, credit in
+                                    // Stacked circular mini-avatars (strictly deduplicated)
+                                    let avatarEntries: [(credit: TrackArtist, thumb: String?)] = {
+                                        var usedKeys = Set<String>()
+                                        let coverKey = ArtistParser.canonicalThumbKey(displayCol.thumbnail)
+                                        if !coverKey.isEmpty { usedKeys.insert(coverKey) }
+                                        return Array(credits.prefix(4)).map { credit in
                                             let savedThumb = library.saved.first {
                                                 $0.kind == .artist && (
                                                     (!((credit.browseId ?? "").isEmpty) && $0.id == credit.browseId)
-                                                    || $0.title.caseInsensitiveCompare(credit.name) == .orderedSame
+                                                    || ArtistParser.namesMatch($0.title, credit.name)
                                                 )
                                             }?.thumbnail
+                                            guard let savedThumb, !savedThumb.isEmpty else {
+                                                return (credit, nil)
+                                            }
+                                            let key = ArtistParser.canonicalThumbKey(savedThumb)
+                                            guard !key.isEmpty, usedKeys.insert(key).inserted else {
+                                                return (credit, nil)
+                                            }
+                                            return (credit, savedThumb)
+                                        }
+                                    }()
+                                    HStack(spacing: -7) {
+                                        ForEach(Array(avatarEntries.enumerated()), id: \.element.credit.id) { idx, entry in
+                                            let credit = entry.credit
+                                            let savedThumb = entry.thumb
                                             Group {
                                                 if let savedThumb, !savedThumb.isEmpty {
                                                     CachedAsyncImage(urlString: sizedThumb(savedThumb, px: 96), isCircle: true)
+                                                        .id("\(credit.id)-\(savedThumb)")
                                                 } else {
                                                     Circle()
                                                         .fill(Color(hex: "18181D"))
@@ -2052,6 +2067,7 @@ struct ArtistPickerSheet: View {
                                         Group {
                                             if !thumb.isEmpty {
                                                 CachedAsyncImage(urlString: sizedThumb(thumb, px: 160), cornerRadius: 24, isCircle: true)
+                                                    .id("\(key)-\(thumb)")
                                             } else {
                                                 Circle()
                                                     .fill(Color(hex: "18181D"))
@@ -2166,29 +2182,57 @@ struct ArtistPickerSheet: View {
     }
 
     private func preloadArtistMetadata() async {
-        await withTaskGroup(of: (String, String?, String?).self) { group in
-            for artist in artists {
+        resolvedThumbs = [:]
+        resolvedBrowseIds = [:]
+        let trackCoverKey = ArtistParser.canonicalThumbKey(track.thumbnail)
+        let results = await withTaskGroup(of: (Int, String, String?, String?).self) { group in
+            for (idx, artist) in artists.enumerated() {
                 let key = artist.id
                 let knownId = (artist.browseId?.isEmpty == false) ? artist.browseId : nil
                 group.addTask {
                     if let bid = knownId, let page = try? await YouTube.artist(id: bid) {
-                        return (key, bid, page.thumbnail)
-                    }
-                    if let res = try? await YouTube.searchAll(artist.name) {
-                        let match = res.artists.first { $0.title.caseInsensitiveCompare(artist.name) == .orderedSame }
-                            ?? res.artists.first
-                        if let col = match {
-                            return (key, col.id, col.thumbnail)
+                        if page.name.isEmpty || ArtistParser.namesMatch(page.name, artist.name) {
+                            return (idx, key, bid, page.thumbnail)
                         }
                     }
-                    return (key, knownId, nil)
+                    if let res = try? await YouTube.searchAll(artist.name),
+                       let col = ArtistParser.bestArtistMatch(named: artist.name, top: res.top, artists: res.artists) {
+                        var thumb = col.thumbnail
+                        if thumb.isEmpty, let page = try? await YouTube.artist(id: col.id) {
+                            thumb = page.thumbnail
+                        }
+                        return (idx, key, col.id, thumb)
+                    }
+                    return (idx, key, nil, nil)
                 }
             }
-            for await (key, bid, thumb) in group {
-                if let bid, !bid.isEmpty { resolvedBrowseIds[key] = bid }
-                if let thumb, !thumb.isEmpty { resolvedThumbs[key] = thumb }
+            var collected: [(Int, String, String?, String?)] = []
+            for await item in group {
+                collected.append(item)
+            }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+
+        var usedBrowseIds = Set<String>()
+        var usedThumbKeys = Set<String>()
+        if !trackCoverKey.isEmpty {
+            usedThumbKeys.insert(trackCoverKey)
+        }
+        var nextBrowseIds: [String: String] = [:]
+        var nextThumbs: [String: String] = [:]
+        for (_, key, bid, thumb) in results {
+            if let bid, !bid.isEmpty, usedBrowseIds.insert(bid).inserted {
+                nextBrowseIds[key] = bid
+            }
+            if let thumb, !thumb.isEmpty {
+                let tKey = ArtistParser.canonicalThumbKey(thumb)
+                if !tKey.isEmpty, usedThumbKeys.insert(tKey).inserted {
+                    nextThumbs[key] = thumb
+                }
             }
         }
+        resolvedBrowseIds = nextBrowseIds
+        resolvedThumbs = nextThumbs
     }
 
     private func openArtistRow(artist: TrackArtist, existingId: String?) async {
@@ -2200,14 +2244,11 @@ struct ArtistPickerSheet: View {
         let key = artist.id
         resolvingKey = key
         defer { if resolvingKey == key { resolvingKey = nil } }
-        if let res = try? await YouTube.searchAll(artist.name) {
-            let match = res.artists.first { $0.title.caseInsensitiveCompare(artist.name) == .orderedSame }
-                ?? res.artists.first
-            if let col = match {
-                Haptics.light()
-                nav.openArtist(id: col.id, name: col.title)
-                return
-            }
+        if let res = try? await YouTube.searchAll(artist.name),
+           let col = ArtistParser.bestArtistMatch(named: artist.name, top: res.top, artists: res.artists) {
+            Haptics.light()
+            nav.openArtist(id: col.id, name: col.title)
+            return
         }
         player.showToast("Page artiste indisponible")
     }
