@@ -334,55 +334,61 @@ struct FullPlayerView: View {
     @State private var lyrics: LyricsResult?
     @State private var lyricsLoading = false
     @State private var dismissOffsetY: CGFloat = 0
+    @State private var ambientColor: Color? = nil
 
     private var track: Track? { player.current }
 
     var body: some View {
         let p = theme.palette
+        let activeGlow = ambientColor ?? Color(hex: "1C1C24")
         GeometryReader { geo in
-            let artSide = min(geo.size.width - 48, max(180, geo.size.height * 0.36))
+            let artSide = min(geo.size.width - 48, max(200, geo.size.height * 0.38))
             Group {
                 if let track {
                     VStack(spacing: 0) {
                         Capsule()
-                            .fill(Color.white.opacity(0.28))
+                            .fill(Color.white.opacity(0.24))
                             .frame(width: 36, height: 4)
-                            .padding(.top, 8)
+                            .padding(.top, 10)
 
-                        // Top Bar
+                        // Top Bar (breathable, balanced)
                         HStack(spacing: 8) {
                             Button {
+                                Haptics.light()
                                 nav.fullPlayerPresented = false
                             } label: {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundColor(p.textPrimary)
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.88))
                                     .frame(width: 44, height: 44)
                             }
 
-                            VStack(spacing: 1) {
+                            VStack(spacing: 2) {
                                 Text("LECTURE DEPUIS")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(p.textMuted)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .tracking(1.0)
+                                    .foregroundColor(.white.opacity(0.55))
                                 Text(player.source?.title ?? "Zsound")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundColor(p.textPrimary)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.95))
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
 
                             Button {
+                                Haptics.light()
                                 nav.openTrackMenu(track)
                             } label: {
                                 Image(systemName: "ellipsis")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundColor(p.textPrimary)
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.88))
                                     .frame(width: 44, height: 44)
                             }
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
 
-                        Spacer(minLength: 8)
+                        Spacer(minLength: 16)
 
                         // Center Stage: Synchronized Swipeable Artwork <-> Synced Lyrics
                         ZStack {
@@ -406,19 +412,19 @@ struct FullPlayerView: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: max(artSide + 16, 216))
-                        .padding(.horizontal, 20)
+                        .frame(height: max(artSide + 16, 224))
+                        .padding(.horizontal, 24)
 
-                        Spacer(minLength: 8)
+                        Spacer(minLength: 18)
 
-                        // Metadata + Like + Audio Quality Pill
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .center, spacing: 10) {
+                        // Metadata + Interactive Actions + Harmonious Technical Pills
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     MarqueeText(
                                         text: track.title,
-                                        font: .system(size: 21, weight: .heavy),
-                                        color: p.textPrimary
+                                        font: .system(size: 22, weight: .heavy),
+                                        color: Color(hex: "F5F5F7")
                                     )
                                     .id("marquee-\(track.id)")
 
@@ -431,13 +437,13 @@ struct FullPlayerView: View {
                                                 ? track.artist
                                                 : track.resolvedArtists.map(\.name).joined(separator: " • ")
                                             Text(artistDisplay)
-                                                .font(.system(size: 16, weight: .medium))
-                                                .foregroundColor(p.textSecondary)
+                                                .font(.system(size: 15.5, weight: .medium))
+                                                .foregroundColor(.white.opacity(0.72))
                                                 .lineLimit(1)
                                             if track.resolvedArtists.count > 1 {
                                                 Image(systemName: "chevron.right")
-                                                    .font(.system(size: 11.5, weight: .semibold))
-                                                    .foregroundColor(p.textMuted)
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundColor(.white.opacity(0.48))
                                             }
                                         }
                                     }
@@ -447,7 +453,7 @@ struct FullPlayerView: View {
                                 .clipped()
 
                                 HStack(spacing: 4) {
-                                    OfflineDownloadButton(track: track, compact: false, circleSize: 40)
+                                    OfflineDownloadButton(track: track, compact: false, circleSize: 44)
 
                                     Button {
                                         let liked = library.toggleLike(track)
@@ -455,8 +461,8 @@ struct FullPlayerView: View {
                                         player.showToast(liked ? "Ajouté aux titres likés" : "Retiré des titres likés")
                                     } label: {
                                         Image(systemName: library.isLiked(track.id) ? "heart.fill" : "heart")
-                                            .font(.system(size: 24))
-                                            .foregroundColor(library.isLiked(track.id) ? p.accentLight : p.textSecondary)
+                                            .font(.system(size: 23, weight: .medium))
+                                            .foregroundColor(library.isLiked(track.id) ? Color(hex: "4ADE80") : .white.opacity(0.88))
                                             .frame(width: 44, height: 44)
                                     }
                                     .buttonStyle(PressScaleStyle(scale: 0.85))
@@ -465,22 +471,50 @@ struct FullPlayerView: View {
                             }
 
                             HStack(spacing: 8) {
-                                if let meta = player.streamMeta {
-                                    let isOfflineStream = meta.networkLabel == "Hors-ligne"
-                                    HStack(spacing: 6) {
-                                        Image(systemName: isOfflineStream ? "arrow.down" : (meta.isLossless || meta.effectiveQuality == .zs ? "sparkles" : "waveform"))
-                                            .font(.system(size: 11, weight: .bold))
-                                        Text((isOfflineStream ? "Hors-ligne · " : "") + meta.honestBadgeText)
+                                // Interactive Quality Selector Pill (harmonious neutral glass)
+                                Menu {
+                                    ForEach([AudioQuality.zs, .auto, .normal, .low], id: \.self) { q in
+                                        let active = (player.isCellular ? library.cellularQuality : library.wifiQuality) == q
+                                        Button {
+                                            Haptics.selection()
+                                            if player.isCellular {
+                                                library.cellularQuality = q
+                                            } else {
+                                                library.wifiQuality = q
+                                            }
+                                            player.showToast("Qualité : \(q.title)")
+                                        } label: {
+                                            if active {
+                                                Label(q.title, systemImage: "checkmark")
+                                            } else {
+                                                Text(q.title)
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    let meta = player.streamMeta
+                                    let isOfflineStream = meta?.networkLabel == "Hors-ligne" || meta?.networkLabel == "Cache local"
+                                    let badgeLabel: String = {
+                                        guard let meta else { return "Qualité audio" }
+                                        if meta.networkLabel == "Hors-ligne" { return "Hors-ligne · \(meta.honestBadgeText)" }
+                                        if meta.networkLabel == "Cache local" { return "Instantané · \(meta.honestBadgeText)" }
+                                        return meta.honestBadgeText
+                                    }()
+                                    HStack(spacing: 5) {
+                                        Image(systemName: isOfflineStream ? "bolt.fill" : (meta?.isLossless == true ? "sparkles" : "waveform"))
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                        Text(badgeLabel)
                                             .font(.system(size: 11.5, weight: .semibold))
                                             .lineLimit(1)
                                     }
-                                    .foregroundColor(p.accentLight)
+                                    .foregroundColor(.white.opacity(0.86))
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(p.accent.opacity(0.18))
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.08))
                                     .clipShape(Capsule())
-                                    .overlay(Capsule().strokeBorder(p.accentLight.opacity(0.28), lineWidth: 0.7))
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
                                 }
+                                .accessibilityLabel("Qualité audio")
 
                                 Menu {
                                     ForEach([0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0], id: \.self) { spd in
@@ -499,27 +533,28 @@ struct FullPlayerView: View {
                                         }
                                     }
                                 } label: {
+                                    let isCustom = abs(library.playbackSpeed - 1.0) > 0.01
                                     Text(speedLabel(library.playbackSpeed))
-                                        .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                                        .foregroundColor(abs(library.playbackSpeed - 1.0) > 0.01 ? .white : p.textSecondary)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4)
-                                        .background(abs(library.playbackSpeed - 1.0) > 0.01 ? p.accent : p.cardFill)
+                                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                                        .foregroundColor(isCustom ? .black : .white.opacity(0.86))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(isCustom ? Color.white : Color.white.opacity(0.08))
                                         .clipShape(Capsule())
-                                        .overlay(Capsule().strokeBorder(p.edge, lineWidth: 0.7))
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(isCustom ? 0 : 0.12), lineWidth: 0.6))
                                 }
                                 .accessibilityLabel("Vitesse de lecture")
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 24)
 
                         // Seek Scrubber (isolated on PlaybackClock so 0.25s ticks never redraw cover/backdrop)
                         FullPlayerSeekSection { targetTime in
                             player.seek(to: targetTime)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 12)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 18)
 
                         // Main Transport Controls (isolated subview with 48pt+ hit targets & spring physics)
                         FullPlayerTransportBar(
@@ -533,11 +568,11 @@ struct FullPlayerView: View {
                             onNext: { player.next() },
                             onCycleRepeat: { player.cycleRepeat() }
                         )
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 18)
 
-                        // Bottom Action Bar: Lyrics, Dynamic Audio Output, Sleep Timer, Queue (EQ is managed automatically in Settings)
-                        HStack {
+                        // Bottom Action Bar: Lyrics, Functional AirPlay Route Picker, Sleep Timer, Queue
+                        HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
                                 withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
@@ -546,54 +581,53 @@ struct FullPlayerView: View {
                                 if showLyrics { Task { await loadLyrics(for: track) } }
                             } label: {
                                 Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                                    .font(.system(size: 20))
-                                    .foregroundColor(showLyrics ? p.accentLight : p.textMuted)
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundColor(showLyrics ? .white : .white.opacity(0.58))
                                     .frame(width: 44, height: 44)
-                                    .background(showLyrics ? p.cardFillStrong : Color.clear)
+                                    .background(showLyrics ? Color.white.opacity(0.12) : Color.clear)
                                     .clipShape(Circle())
                             }
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             DynamicAudioOutputButton(device: player.outputDevice, palette: p)
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             Button {
                                 Haptics.light()
                                 nav.activeSheet = .sleepTimer
                             } label: {
                                 ZStack(alignment: .topTrailing) {
-                                    Image(systemName: "moon.zzz.fill")
-                                        .font(.system(size: 19))
-                                        .foregroundColor((player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? p.accentLight : p.textMuted)
+                                    Image(systemName: (player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? "moon.zzz.fill" : "moon.zzz")
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundColor((player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? .white : .white.opacity(0.58))
                                         .frame(width: 44, height: 44)
                                     if let rem = player.sleepRemainingText {
                                         Text(rem)
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundColor(.white)
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundColor(.black)
                                             .padding(.horizontal, 4)
-                                            .background(p.accent)
+                                            .padding(.vertical, 1)
+                                            .background(Color.white)
                                             .clipShape(Capsule())
                                     }
                                 }
                             }
-
-                            Spacer()
 
                             Button {
                                 Haptics.light()
                                 nav.activeSheet = .queue
                             } label: {
                                 Image(systemName: "list.bullet")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundColor(p.textMuted)
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.58))
                                     .frame(width: 44, height: 44)
                             }
                         }
                         .padding(.horizontal, 20)
-                        .padding(.top, 10)
-                        .padding(.bottom, 10)
+                        .padding(.top, 18)
+                        .padding(.bottom, 12)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
@@ -602,20 +636,30 @@ struct FullPlayerView: View {
             .background {
                 ZStack {
                     p.bg
-                    if theme.dynamicGlow, let thumb = track?.thumbnail, !thumb.isEmpty {
-                        CachedAsyncImage(urlString: sizedThumb(thumb, px: 160), cornerRadius: 0)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .blur(radius: 72)
-                            .opacity(p.isOLED ? 0.16 : 0.44)
-                            .clipped()
+                    if theme.dynamicGlow {
                         LinearGradient(
-                            colors: [p.bg.opacity(0.25), p.bg.opacity(0.88), p.bg],
+                            stops: [
+                                .init(color: activeGlow.opacity(p.isOLED ? 0.42 : 0.56), location: 0.0),
+                                .init(color: activeGlow.opacity(p.isOLED ? 0.14 : 0.22), location: 0.44),
+                                .init(color: p.bg, location: 0.78),
+                                .init(color: p.bg, location: 1.0),
+                            ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
+                        .animation(.easeOut(duration: 0.45), value: ambientColor)
                     }
                 }
                 .ignoresSafeArea()
+            }
+        }
+        .task(id: track?.id) {
+            guard let thumb = track?.thumbnail, !thumb.isEmpty else {
+                ambientColor = nil
+                return
+            }
+            if let extracted = await DominantColorCache.extract(from: thumb) {
+                ambientColor = extracted
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: min(36, max(0, dismissOffsetY * 0.18)), style: .continuous))
@@ -792,10 +836,10 @@ private struct FullPlayerTransportBar: View {
                 VStack(spacing: 4) {
                     Image(systemName: "shuffle")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(shuffle ? p.accentLight : p.textMuted)
+                        .foregroundColor(shuffle ? .white : .white.opacity(0.45))
                     Circle()
-                        .fill(p.accentLight)
-                        .frame(width: 5, height: 5)
+                        .fill(Color(hex: "4ADE80"))
+                        .frame(width: 4.5, height: 4.5)
                         .scaleEffect(shuffle ? 1.0 : 0.01)
                         .opacity(shuffle ? 1 : 0)
                         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: shuffle)
@@ -828,26 +872,21 @@ private struct FullPlayerTransportBar: View {
 
             Spacer()
 
-            // Central Play / Pause (72pt prominent button, contrast halo, 0.90 spring press, smooth morph)
+            // Central Play / Pause (68pt clean white button, subtle dark depth, no clashing neon halo)
             Button {
                 onTogglePlayPause()
             } label: {
                 ZStack {
                     Circle()
-                        .fill(p.textPrimary)
-                        .frame(width: 72, height: 72)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(p.accentLight.opacity(0.28), lineWidth: 1.5)
-                        )
-                        .shadow(color: p.accent.opacity(0.24), radius: 16, y: 5)
-                        .shadow(color: .black.opacity(0.40), radius: 14, y: 6)
+                        .fill(Color.white)
+                        .frame(width: 68, height: 68)
+                        .shadow(color: .black.opacity(0.38), radius: 14, y: 5)
 
                     if isBuffering {
                         Circle()
                             .trim(from: 0, to: 0.28)
-                            .stroke(p.accent, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-                            .frame(width: 78, height: 78)
+                            .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                            .frame(width: 76, height: 76)
                             .rotationEffect(.degrees(bufferAngle))
                             .onAppear {
                                 bufferAngle = 0
@@ -858,8 +897,8 @@ private struct FullPlayerTransportBar: View {
                     }
 
                     let glyph = Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundColor(p.bg)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundColor(.black)
                         .offset(x: isPlaying ? 0 : 2)
                     if #available(iOS 17.0, *) {
                         glyph.contentTransition(.symbolEffect(.replace))
@@ -867,7 +906,7 @@ private struct FullPlayerTransportBar: View {
                         glyph
                     }
                 }
-                .frame(width: 78, height: 78)
+                .frame(width: 76, height: 76)
                 .contentShape(Circle())
             }
             .buttonStyle(PressScaleStyle(scale: 0.90))
@@ -902,10 +941,10 @@ private struct FullPlayerTransportBar: View {
                 VStack(spacing: 4) {
                     Image(systemName: repeatMode == .one ? "repeat.1" : "repeat")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(repeatMode != .off ? p.accentLight : p.textMuted)
+                        .foregroundColor(repeatMode != .off ? .white : .white.opacity(0.45))
                     Circle()
-                        .fill(p.accentLight)
-                        .frame(width: 5, height: 5)
+                        .fill(Color(hex: "4ADE80"))
+                        .frame(width: 4.5, height: 4.5)
                         .scaleEffect(repeatMode != .off ? 1.0 : 0.01)
                         .opacity(repeatMode != .off ? 1 : 0)
                         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: repeatMode)
@@ -1098,18 +1137,18 @@ private struct SeekBar: View {
         let clamped = min(1, max(0, progress))
         GeometryReader { geo in
             let width = max(1, geo.size.width)
-            let thumb: CGFloat = isDragging ? 16 : 12
+            let thumb: CGFloat = isDragging ? 14 : 11
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.20))
-                    .frame(height: isDragging ? 7 : 5)
+                    .fill(Color.white.opacity(0.18))
+                    .frame(height: isDragging ? 6 : 4)
 
                 Capsule()
-                    .fill(p.textPrimary)
-                    .frame(width: width * clamped, height: isDragging ? 7 : 5)
+                    .fill(Color.white)
+                    .frame(width: width * clamped, height: isDragging ? 6 : 4)
 
                 Circle()
-                    .fill(p.textPrimary)
+                    .fill(Color.white)
                     .frame(width: thumb, height: thumb)
                     .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                     .offset(x: (width - thumb) * clamped)
@@ -1134,54 +1173,88 @@ private struct SeekBar: View {
     }
 }
 
+final class AirPlayPickerController: ObservableObject {
+    weak var pickerView: AVRoutePickerView?
+
+    func present() {
+        guard let root = pickerView else { return }
+        if let button = Self.findButton(in: root) {
+            button.sendActions(for: .touchUpInside)
+        }
+    }
+
+    private static func findButton(in view: UIView) -> UIButton? {
+        if let btn = view as? UIButton { return btn }
+        for sub in view.subviews {
+            if let found = findButton(in: sub) { return found }
+        }
+        return nil
+    }
+}
+
 private struct DynamicAudioOutputButton: View {
     let device: AudioOutputDevice
     let palette: ZSPalette
 
+    @StateObject private var pickerController = AirPlayPickerController()
+
     var body: some View {
-        ZStack {
+        Button {
+            Haptics.light()
+            pickerController.present()
+        } label: {
             HStack(spacing: 6) {
+                if device.isExternal {
+                    Circle()
+                        .fill(Color(hex: "4ADE80"))
+                        .frame(width: 6, height: 6)
+                }
                 Image(systemName: device.symbolName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(device.isExternal ? palette.accentLight : palette.textMuted)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(device.isExternal ? .white : .white.opacity(0.76))
                 Text(device.name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(device.isExternal ? palette.accentLight : palette.textMuted)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(device.isExternal ? .white : .white.opacity(0.76))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .frame(height: 36)
             .frame(maxWidth: 184)
-            .zsDarkLiquidGlass(
-                isCapsule: true,
-                tint: device.isExternal ? palette.accent.opacity(0.28) : Color(hex: "121215"),
-                borderOpacity: device.isExternal ? 0.32 : 0.12
+            .background(Color.white.opacity(device.isExternal ? 0.12 : 0.08))
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(device.isExternal ? 0.22 : 0.12), lineWidth: 0.7)
             )
-
-            AirPlayRouteButton(tintColor: .clear)
-                .frame(height: 40)
-                .frame(maxWidth: 168)
-                .opacity(0.02)
+            .contentShape(Capsule())
         }
+        .buttonStyle(PressScaleStyle(scale: 0.94))
+        .background(
+            AirPlayRouteHost(controller: pickerController)
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+        )
         .accessibilityLabel("Sortie audio : \(device.name)")
     }
 }
 
-private struct AirPlayRouteButton: UIViewRepresentable {
-    let tintColor: UIColor
+private struct AirPlayRouteHost: UIViewRepresentable {
+    let controller: AirPlayPickerController
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.backgroundColor = .clear
-        view.tintColor = tintColor
-        view.activeTintColor = UIColor(red: 0.561, green: 0.690, blue: 1.0, alpha: 1.0)
+        view.tintColor = .clear
+        view.activeTintColor = .clear
         view.prioritizesVideoDevices = false
+        controller.pickerView = view
         return view
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
-        uiView.tintColor = tintColor
+        controller.pickerView = uiView
     }
 }
 

@@ -1,3 +1,5 @@
-- Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)
-- Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties
-- Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible
+- Préchargement « 0 chargement » et lecture instantanée : double pipeline hors thread principal pré-résolvant les 3 titres suivants + le titre précédent, pré-buffering réel (AudioPlayer prêt en arrière-plan) et amorçage dès le toucher sur une ligne
+- Cache audio disque LRU configurable (250 Mo / 500 Mo / 1 Go dans Réglages) : replays et retours en arrière instantanés sans consommation réseau, priorité locale absolue et secours automatique rapide en réseau faible
+- Rafraîchissement silencieux des liens de flux avant expiration et persistance du cache d'URLs pour une reprise immédiate à l'ouverture
+- Fondu enchaîné (crossfade) corrigé et désormais actif dans tous les modes de qualité, avec transition fluide à puissance égale
+- Nouveau lecteur plein écran respirable et harmonieux : fond ambiant adaptatif fondu vers le noir pur OLED, hiérarchie visuelle épurée, sélecteur de qualité audio interactif et bouton AirPlay / sortie audio entièrement fonctionnel (AirPods, Bluetooth, enceintes)

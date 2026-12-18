@@ -458,6 +458,10 @@ struct HomeView: View {
             let fresh = try await YouTube.home(forceRefresh: force)
             shelves = fresh
             library.saveHomeCache(fresh)
+            let firstHomeTracks = fresh.flatMap(\.tracks)
+            if !firstHomeTracks.isEmpty {
+                player.prewarm(tracks: firstHomeTracks, limit: 2)
+            }
         } catch {
             if shelves.isEmpty && library.cachedHomeShelves.isEmpty {
                 loadError = "Impossible de charger l'accueil. Vérifie ta connexion."
@@ -973,6 +977,9 @@ struct SearchView: View {
                         isSearching = false
                         searchError = nil
                     }
+                    if !res.songs.isEmpty {
+                        player.prewarm(tracks: res.songs, limit: 2)
+                    }
                 } catch {
                     guard !Task.isCancelled else { return }
                     isSearching = false
@@ -1021,6 +1028,9 @@ struct SearchView: View {
                 let res = try await YouTube.searchAll(q)
                 guard !Task.isCancelled else { return }
                 results = res
+                if !res.songs.isEmpty {
+                    player.prewarm(tracks: res.songs, limit: 2)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 searchError = "Recherche impossible. Vérifie ta connexion."

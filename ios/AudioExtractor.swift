@@ -113,12 +113,41 @@ actor ZsoundAudioExtractor {
         ),
     ]
 
+    static let refreshMarginSeconds: TimeInterval = 600
+
+    private struct PersistedAudioFormat: Codable {
+        let itag: Int
+        let url: String
+        let codec: String
+        let kbps: Int
+        let sampleRate: Int
+        let contentLength: Int64
+        let isHLS: Bool
+        let userAgent: String
+        let durationSeconds: Double?
+        let bitDepth: Int?
+    }
+
+    private struct PersistedStream: Codable {
+        let formats: [PersistedAudioFormat]
+        let loudnessDb: Double?
+        let expiresAt: TimeInterval
+        let durationSeconds: Double?
+    }
+
     private let maxCacheEntries = 200
     private var streamCache: [String: ResolvedStream] = [:]
     private var metadataCache: [String: TrackMetadataSnapshot] = [:]
     private var upgradedVideoIds: [String: String] = [:]
     private var inFlight: [String: Task<ResolvedStream, Error>] = [:]
     private var visitorData: String?
+    private var diskCacheLoaded = false
+    private var saveDiskTask: Task<Void, Never>?
+    private let diskCacheURL: URL = {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return dir.appendingPathComponent("ZsoundStreamURLCache.json")
+    }()
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -139,13 +168,18 @@ actor ZsoundAudioExtractor {
         streamCache.removeAll(keepingCapacity: false)
         metadataCache.removeAll(keepingCapacity: false)
         upgradedVideoIds.removeAll(keepingCapacity: false)
+        saveDiskTask?.cancel()
+        try? FileManager.default.removeItem(at: diskCacheURL)
+        diskCacheLoaded = true
     }
 
     func evict(videoId: String) {
+        loadDiskCacheIfNeeded()
         streamCache.removeValue(forKey: videoId)
         if let upgraded = upgradedVideoIds[videoId] {
             streamCache.removeValue(forKey: upgraded)
         }
+        scheduleSaveDiskCache()
     }
 
     func cachedMetadata(for videoId: String) -> TrackMetadataSnapshot? {
@@ -160,7 +194,14 @@ actor ZsoundAudioExtractor {
     }
 
     func resolve(track: Track, bypassCache: Bool = false) async throws -> (stream: ResolvedStream, upgraded: Bool) {
+        loadDiskCacheIfNeeded()
         if !bypassCache, let hit = streamCache[track.id], hit.expiresAt > Date() {
+            if hit.expiresAt.timeIntervalSinceNow < Self.refreshMarginSeconds {
+                let refreshId = upgradedVideoIds[track.id] ?? track.id
+                Task { [weak self] in
+                    _ = try? await self?.resolve(videoId: refreshId, bypassCache: true)
+                }
+            }
             return (hit, upgradedVideoIds[track.id] != nil)
         }
         var targetId = track.id
@@ -191,7 +232,13 @@ actor ZsoundAudioExtractor {
     }
 
     func resolve(videoId: String, bypassCache: Bool = false) async throws -> ResolvedStream {
+        loadDiskCacheIfNeeded()
         if !bypassCache, let hit = streamCache[videoId], hit.expiresAt > Date() {
+            if hit.expiresAt.timeIntervalSinceNow < Self.refreshMarginSeconds {
+                Task { [weak self] in
+                    _ = try? await self?.resolve(videoId: videoId, bypassCache: true)
+                }
+            }
             return hit
         }
         if !bypassCache, let running = inFlight[videoId] {
@@ -236,6 +283,81 @@ actor ZsoundAudioExtractor {
             }
         }
         streamCache[key] = stream
+        scheduleSaveDiskCache()
+    }
+
+    private func loadDiskCacheIfNeeded() {
+        guard !diskCacheLoaded else { return }
+        diskCacheLoaded = true
+        guard let data = try? Data(contentsOf: diskCacheURL),
+              let decoded = try? JSONDecoder().decode([String: PersistedStream].self, from: data)
+        else { return }
+        let now = Date().timeIntervalSince1970
+        for (key, item) in decoded where item.expiresAt > now {
+            let formats: [AudioFormat] = item.formats.compactMap { f in
+                guard let url = URL(string: f.url) else { return nil }
+                return AudioFormat(
+                    itag: f.itag,
+                    url: url,
+                    codec: f.codec,
+                    kbps: f.kbps,
+                    sampleRate: f.sampleRate,
+                    contentLength: f.contentLength,
+                    isHLS: f.isHLS,
+                    userAgent: f.userAgent,
+                    durationSeconds: f.durationSeconds,
+                    bitDepth: f.bitDepth
+                )
+            }
+            if !formats.isEmpty {
+                streamCache[key] = ResolvedStream(
+                    formats: formats,
+                    loudnessDb: item.loudnessDb,
+                    expiresAt: Date(timeIntervalSince1970: item.expiresAt),
+                    durationSeconds: item.durationSeconds
+                )
+            }
+        }
+    }
+
+    private func scheduleSaveDiskCache() {
+        saveDiskTask?.cancel()
+        let now = Date().timeIntervalSince1970
+        let snapshot = streamCache
+            .filter { $0.value.expiresAt.timeIntervalSince1970 > now }
+            .sorted { $0.value.expiresAt > $1.value.expiresAt }
+            .prefix(160)
+        var encodedMap: [String: PersistedStream] = [:]
+        for (key, s) in snapshot {
+            let pFormats = s.formats.map { f in
+                PersistedAudioFormat(
+                    itag: f.itag,
+                    url: f.url.absoluteString,
+                    codec: f.codec,
+                    kbps: f.kbps,
+                    sampleRate: f.sampleRate,
+                    contentLength: f.contentLength,
+                    isHLS: f.isHLS,
+                    userAgent: f.userAgent,
+                    durationSeconds: f.durationSeconds,
+                    bitDepth: f.bitDepth
+                )
+            }
+            encodedMap[key] = PersistedStream(
+                formats: pFormats,
+                loudnessDb: s.loudnessDb,
+                expiresAt: s.expiresAt.timeIntervalSince1970,
+                durationSeconds: s.durationSeconds
+            )
+        }
+        let target = diskCacheURL
+        saveDiskTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            if let data = try? JSONEncoder().encode(encodedMap) {
+                try? data.write(to: target, options: .atomic)
+            }
+        }
     }
 
     private func pruneOldestMetadata() {
@@ -544,5 +666,16 @@ actor ZsoundAudioExtractor {
             }
         }
         return formats.first.map { ($0, effective) }
+    }
+
+    /// Picks a lighter direct audio format for weak-network fast fallback (> 850 ms initial stall).
+    nonisolated static func pickFastFallbackFormat(from resolved: ResolvedStream, excluding itag: Int) -> AudioFormat? {
+        let light = resolved.formats.filter { !$0.isHLS && $0.itag != itag && $0.kbps <= 140 }
+        if let preferred = light.first(where: { $0.itag == 140 })
+            ?? light.first(where: { $0.itag == 249 })
+            ?? light.first(where: { $0.itag == 139 }) {
+            return preferred
+        }
+        return light.min(by: { $0.kbps < $1.kbps })
     }
 }

@@ -319,6 +319,7 @@ struct TrackRowView: View {
                 isLiked: library.isLiked(track.id),
                 isDownloaded: isOffline,
                 palette: p,
+                onPrewarm: { player.prewarmTouchDown(track) },
                 onPlay: onPlay
             )
             .equatable()
@@ -389,6 +390,20 @@ struct TrackRowView: View {
     }
 }
 
+private struct PrewarmPressStyle: ButtonStyle {
+    var scale: CGFloat = 0.985
+    let onPressDown: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { pressed in
+                if pressed { onPressDown() }
+            }
+    }
+}
+
 private struct TrackRowContent: View, Equatable {
     let track: Track
     let index: Int?
@@ -398,6 +413,7 @@ private struct TrackRowContent: View, Equatable {
     let isLiked: Bool
     let isDownloaded: Bool
     let palette: ZSPalette
+    let onPrewarm: () -> Void
     let onPlay: () -> Void
 
     static func == (lhs: TrackRowContent, rhs: TrackRowContent) -> Bool {
@@ -466,7 +482,7 @@ private struct TrackRowContent: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressScaleStyle(scale: 0.985))
+        .buttonStyle(PrewarmPressStyle(scale: 0.985, onPressDown: onPrewarm))
         .padding(.leading, 16)
         .padding(.vertical, 6)
     }
@@ -911,6 +927,7 @@ struct CollectionDetailView: View {
         do {
             let fetched = try await YouTube.collection(id: item.id)
             page = fetched
+            player.prewarm(tracks: fetched.tracks, limit: 3)
             let thumb = fetched.thumbnail.isEmpty ? item.thumbnail : fetched.thumbnail
             if !thumb.isEmpty, let c = await DominantColorCache.extract(from: thumb) {
                 ambientColor = c
@@ -1738,7 +1755,9 @@ struct ArtistDetailView: View {
         isLoading = true
         error = nil
         do {
-            artist = try await YouTube.artist(id: id)
+            let loadedArtist = try await YouTube.artist(id: id)
+            artist = loadedArtist
+            player.prewarm(tracks: loadedArtist.topSongs, limit: 3)
         } catch {
             self.error = "Impossible de charger l'artiste."
         }

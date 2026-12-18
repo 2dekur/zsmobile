@@ -328,6 +328,8 @@ struct SettingsView: View {
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @State private var cacheBytes: Int = 0
+    @State private var audioCacheBytes: Int64 = 0
+    @State private var audioCacheCapMB: Int = ZsoundAudioDiskCache.currentMaxSizeMB()
     @State private var confirmClearHistory = false
     @State private var confirmClearSearches = false
     @State private var confirmRestoreBackup = false
@@ -685,7 +687,10 @@ struct SettingsView: View {
                             }
                             Slider(value: $library.crossfadeSeconds, in: 0...12, step: 1)
                                 .tint(p.accent)
-                            Text("Enchaîne les morceaux sans blanc (désactivé en ZS Quality pour préserver le signal natif)")
+                                .onChange(of: library.crossfadeSeconds) { _ in
+                                    player.onCrossfadeSettingChanged()
+                                }
+                            Text("Enchaîne les morceaux sans blanc avec une transition fluide à puissance égale")
                                 .font(.system(size: 12))
                                 .foregroundColor(p.textMuted)
                         }
@@ -1094,12 +1099,44 @@ struct SettingsView: View {
 
                         Divider().background(p.edge)
 
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Cache audio instantané")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Utilisé : \(formatStorageBytes(audioCacheBytes)) · Lectures instantanées")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                            }
+                            Picker("Taille max du cache audio", selection: $audioCacheCapMB) {
+                                Text("250 Mo").tag(250)
+                                Text("500 Mo").tag(500)
+                                Text("1 Go").tag(1024)
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: audioCacheCapMB) { newCap in
+                                Task {
+                                    await ZsoundAudioDiskCache.shared.setMaxSizeMB(newCap)
+                                    audioCacheBytes = await ZsoundAudioDiskCache.shared.totalUsageBytes()
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
                         Button {
                             Task {
                                 await ImageLoader.shared.clear()
                                 await YouTube.clearCache()
                                 player.clearStreamCache()
+                                await ZsoundAudioDiskCache.shared.clearAll()
                                 cacheBytes = await ImageLoader.shared.diskUsageBytes()
+                                audioCacheBytes = await ZsoundAudioDiskCache.shared.totalUsageBytes()
                                 player.showToast("Cache vidé")
                             }
                         } label: {
@@ -1200,6 +1237,8 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
         .task {
             cacheBytes = await ImageLoader.shared.diskUsageBytes()
+            audioCacheBytes = await ZsoundAudioDiskCache.shared.totalUsageBytes()
+            audioCacheCapMB = ZsoundAudioDiskCache.currentMaxSizeMB()
 #if !TESTFLIGHT
             await checkForUpdates()
 #endif

@@ -769,4 +769,26 @@ precondition(
     "Maman ne le sait pas resolvedArtists mismatch: \(mamanArtists)"
 )
 
+// 20. v0.0.11 Zero-loading cache, LRU eviction & fast fallback format selection
+let lruEntries = [
+    CachedAudioEntry(id: "old", fileName: "old.m4a", sizeBytes: 400, lastAccessedAt: 100, codec: "AAC", kbps: 256, sampleRate: 48000, bitDepth: nil, qualityRaw: "zs"),
+    CachedAudioEntry(id: "mid", fileName: "mid.m4a", sizeBytes: 350, lastAccessedAt: 200, codec: "AAC", kbps: 256, sampleRate: 48000, bitDepth: nil, qualityRaw: "zs"),
+    CachedAudioEntry(id: "new", fileName: "new.m4a", sizeBytes: 300, lastAccessedAt: 300, codec: "AAC", kbps: 256, sampleRate: 48000, bitDepth: nil, qualityRaw: "zs"),
+]
+let lruPlan = ZsoundAudioDiskCache.evictLRU(entries: lruEntries, maxBytes: 700)
+precondition(lruPlan.kept.map(\.id) == ["new", "mid"] && lruPlan.evicted.map(\.id) == ["old"], "LRU eviction failed: kept=\(lruPlan.kept.map(\.id)) evicted=\(lruPlan.evicted.map(\.id))")
+
+let fallbackStream = ResolvedStream(
+    formats: [
+        AudioFormat(itag: 141, url: URL(string: "https://example.com/141")!, codec: "AAC", kbps: 256, sampleRate: 48000, contentLength: 8000, isHLS: false),
+        AudioFormat(itag: 140, url: URL(string: "https://example.com/140")!, codec: "AAC", kbps: 128, sampleRate: 44100, contentLength: 4000, isHLS: false),
+        AudioFormat(itag: 249, url: URL(string: "https://example.com/249")!, codec: "Opus", kbps: 50, sampleRate: 48000, contentLength: 1500, isHLS: false),
+    ],
+    loudnessDb: -1.0,
+    expiresAt: Date().addingTimeInterval(3600)
+)
+let pickedFallback = ZsoundAudioExtractor.pickFastFallbackFormat(from: fallbackStream, excluding: 141)
+precondition(pickedFallback?.itag == 140, "pickFastFallbackFormat should pick itag 140 over 141")
+precondition(ZsoundAudioExtractor.refreshMarginSeconds == 600, "refreshMarginSeconds should be 600s")
+
 print("all iOS core checks ok")

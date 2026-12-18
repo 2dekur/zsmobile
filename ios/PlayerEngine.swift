@@ -121,24 +121,31 @@ final class PlayerEngine: ObservableObject {
     private let offline: OfflineStore
     private var activePlayer = AVPlayer()
     private var standbyPlayer = AVPlayer()
+    private var previousPlayer = AVPlayer()
     private let monitor = NWPathMonitor()
     private var originalOrder: [Track]?
     private var streamCache: [String: ResolvedStream] = [:]
     private var inflightResolves: [String: Task<ResolvedStream, Error>] = [:]
+    private var prewarmedIds = Set<String>()
     private var prefetchedId: String?
     private var radioSeededId: String?
     private var radioLoading = false
     private var statusWatch: AnyCancellable?
     private var standbyStatusWatch: AnyCancellable?
+    private var previousStatusWatch: AnyCancellable?
     private var timeObserver: Any?
     private var toastTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var standbyLoadTask: Task<Void, Never>?
+    private var previousLoadTask: Task<Void, Never>?
+    private var fallbackTask: Task<Void, Never>?
+    private var diskCacheScheduleTask: Task<Void, Never>?
     private var mixBuildTask: Task<[Track], Never>?
     private var sleepTimer: Timer?
     private var crossfadeTimer: Timer?
     private var crossfadeStart: Date?
     private var crossfadeDuration: Double = 0
+    private var outgoingStartVolume: Float = 1.0
     private var isCrossfading = false
     private var activeLoudnessDb: Double?
     private var outgoingLoudnessDb: Double?
@@ -148,6 +155,11 @@ final class PlayerEngine: ObservableObject {
     private var standbyStreamMeta: StreamMeta?
     private var standbyLoudnessDb: Double?
     private var standbyAuthoritativeDuration: Double?
+    private var previousTrack: Track?
+    private var previousIndex: Int?
+    private var previousStreamMeta: StreamMeta?
+    private var previousLoudnessDb: Double?
+    private var previousAuthoritativeDuration: Double?
     private var lastSecondCounted: Int = -1
     private var listenedTrack: Track?
     private var listenedSeconds: Int = 0
@@ -171,22 +183,23 @@ final class PlayerEngine: ObservableObject {
         restoreSession()
         activePlayer.automaticallyWaitsToMinimizeStalling = false
         standbyPlayer.automaticallyWaitsToMinimizeStalling = false
+        previousPlayer.automaticallyWaitsToMinimizeStalling = false
         syncDSP()
         refreshAudioOutputRoute()
     }
 
-    private var isDirectLosslessMode: Bool {
-        if let meta = streamMeta {
-            return meta.effectiveQuality == .zs
-        }
-        let requested: AudioQuality = (isCellular && library.dataSaver)
-            ? .low
-            : (isCellular ? library.cellularQuality : library.wifiQuality)
-        return requested == .zs || (requested == .auto && !isCellular && !isConstrained)
+    private var effectiveCrossfadeSeconds: Double {
+        library.crossfadeSeconds
     }
 
-    private var effectiveCrossfadeSeconds: Double {
-        isDirectLosslessMode ? 0 : library.crossfadeSeconds
+    func onCrossfadeSettingChanged() {
+        if library.crossfadeSeconds > 0, isPlaying, repeatMode != .one {
+            if let nextIdx = nextCrossfadeIndex(), standbyIndex != nextIdx {
+                prepareStandbyDeck(for: nextIdx)
+            }
+        } else if library.crossfadeSeconds <= 0, isCrossfading {
+            finishCrossfade()
+        }
     }
 
     deinit {
@@ -194,6 +207,9 @@ final class PlayerEngine: ObservableObject {
             activePlayer.removeTimeObserver(obs)
         }
         crossfadeTimer?.invalidate()
+        fallbackTask?.cancel()
+        diskCacheScheduleTask?.cancel()
+        previousLoadTask?.cancel()
         monitor.cancel()
     }
 
@@ -336,7 +352,12 @@ final class PlayerEngine: ObservableObject {
         ) { [weak self] _ in
             ImageLoader.memoryCache.removeAllObjects()
             DominantColorCache.clear()
-            Task { @MainActor in self?.clearStreamCache() }
+            Task { @MainActor in
+                self?.clearPreviousDeck()
+                self?.prewarmedIds.removeAll()
+                self?.streamCache.removeAll()
+            }
+            Task { await ZsoundAudioDiskCache.shared.trimForMemoryPressure() }
         }
     }
 
@@ -426,6 +447,7 @@ final class PlayerEngine: ObservableObject {
             let added = mix.filter { !existing.contains($0.id) }
             if !added.isEmpty {
                 queue.append(contentsOf: added)
+                triggerProactivePreload()
             }
             return added
         }
@@ -434,8 +456,13 @@ final class PlayerEngine: ObservableObject {
     func playAt(_ i: Int, autoplay: Bool = true, resumeAt: Double = 0, direction: Int = 1) {
         guard queue.indices.contains(i) else { return }
         cancelCrossfade()
+        clearPreviousDeck()
         loadTask?.cancel()
         loadTask = nil
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        diskCacheScheduleTask?.cancel()
+        diskCacheScheduleTask = nil
         commitListen()
         trackChangeDirection = direction
         index = i
@@ -482,6 +509,10 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
+    private func preloadAssetKeys(_ asset: AVURLAsset) async {
+        _ = try? await asset.load(.isPlayable, .duration, .tracks)
+    }
+
     private func loadAndPlay(track: Track, resumeAt: Double, isRetry: Bool = false) async {
         let bgTask = UIApplication.shared.beginBackgroundTask(withName: "ZsoundResolve")
         defer { UIApplication.shared.endBackgroundTask(bgTask) }
@@ -492,89 +523,36 @@ final class PlayerEngine: ObservableObject {
                let attrs = try? FileManager.default.attributesOfItem(atPath: localURL.path),
                (attrs[.size] as? Int64 ?? 0) > 1024 {
                 let entry = offline.entry(for: track.id)
-                try AVAudioSession.sharedInstance().setActive(true)
-                refreshAudioOutputRoute()
-                guard !Task.isCancelled, current?.id == track.id else { return }
-
-                let asset = AVURLAsset(url: localURL)
-                let item = AVPlayerItem(asset: asset)
-                item.preferredForwardBufferDuration = 6.0
-                item.audioTimePitchAlgorithm = .timeDomain
-                syncDSP()
-                Task { [weak self] in
-                    await self?.dsp.attach(to: item, asset: asset)
-                }
-
-                let initialDur = resolveDuration(trackSeconds: track.seconds, streamDuration: nil, assetDuration: nil)
-                activeAuthoritativeDuration = initialDur > 0 ? initialDur : nil
-                if initialDur > 0 {
-                    duration = initialDur
-                }
-
-                statusWatch = item.publisher(for: \.status)
-                    .receive(on: DispatchQueue.main)
-                    .sink { [weak self, weak item] status in
-                        guard let self, self.current?.id == track.id else { return }
-                        if status == .readyToPlay {
-                            self.isLoading = false
-                            self.isBuffering = false
-                            if let item, item.audioMix == nil {
-                                self.syncDSP()
-                                Task { [weak self] in
-                                    await self?.dsp.attach(to: item, asset: asset)
-                                }
-                            }
-                            if resumeAt > 1 {
-                                self.seek(to: resumeAt)
-                            }
-                            self.updateLockScreen()
-                            self.triggerProactivePreload()
-                            Task { [weak self, weak item] in
-                                guard let self, let item else { return }
-                                let rawTime = try? await item.asset.load(.duration)
-                                let assetSecs = rawTime.map(CMTimeGetSeconds)
-                                guard self.current?.id == track.id, self.activePlayer.currentItem === item else { return }
-                                let finalDur = self.resolveDuration(
-                                    trackSeconds: track.seconds,
-                                    streamDuration: nil,
-                                    assetDuration: assetSecs
-                                )
-                                if finalDur > 0 {
-                                    self.activeAuthoritativeDuration = finalDur
-                                    self.duration = finalDur
-                                    self.updateLockScreen()
-                                }
-                            }
-                        } else if status == .failed {
-                            self.isLoading = false
-                            self.isBuffering = false
-                            self.isPlaying = false
-                            self.showToast(item?.error?.localizedDescription ?? "Fichier hors-ligne illisible")
-                            self.updateLockScreen()
-                        }
-                    }
-
                 let quality = entry.flatMap { AudioQuality(rawValue: $0.qualityRaw) } ?? library.downloadQuality
-                activeLoudnessDb = nil
-                applyLoudnessNormalization(nil)
-                loadedTrackId = track.id
-                rateLimitedUntil = nil
-                activePlayer.replaceCurrentItem(with: item)
-                streamMeta = StreamMeta(
-                    requestedQuality: quality,
-                    effectiveQuality: quality,
+                await playLocalFile(
+                    track: track,
+                    localURL: localURL,
+                    resumeAt: resumeAt,
+                    quality: quality,
                     codec: entry?.codec ?? "AAC",
                     kbps: entry?.kbps ?? 256,
                     sampleRate: entry?.sampleRate ?? 44100,
-                    itag: 0,
-                    loudnessDb: nil,
-                    networkLabel: "Hors-ligne",
-                    bitDepth: entry?.bitDepth
+                    bitDepth: entry?.bitDepth,
+                    networkLabel: "Hors-ligne"
                 )
-                dsp.updateHiFiEnhancer(false)
-                applyLoudnessNormalization(nil)
-                setPlaying(true)
-                fetchLockScreenArtwork(for: track)
+                return
+            }
+
+            // 2. Local LRU audio disk cache: 0 ms instant replay with zero network
+            if let diskHit = await ZsoundAudioDiskCache.shared.cachedFile(for: track.id) {
+                let entry = diskHit.entry
+                let quality = AudioQuality(rawValue: entry.qualityRaw) ?? .zs
+                await playLocalFile(
+                    track: track,
+                    localURL: diskHit.url,
+                    resumeAt: resumeAt,
+                    quality: quality,
+                    codec: entry.codec,
+                    kbps: entry.kbps,
+                    sampleRate: entry.sampleRate,
+                    bitDepth: entry.bitDepth,
+                    networkLabel: "Cache local"
+                )
                 return
             }
 
@@ -608,7 +586,7 @@ final class PlayerEngine: ObservableObject {
             let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
             let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 6.0
+            item.preferredForwardBufferDuration = 10.0
             item.audioTimePitchAlgorithm = .timeDomain
             syncDSP()
             if !format.isHLS {
@@ -625,61 +603,15 @@ final class PlayerEngine: ObservableObject {
                 duration = initialAuthDur
             }
 
-            statusWatch = item.publisher(for: \.status)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self, weak item] status in
-                    guard let self, self.current?.id == track.id else { return }
-                    if status == .readyToPlay {
-                        self.isLoading = false
-                        self.isBuffering = false
-                        if !format.isHLS, let item, item.audioMix == nil {
-                            self.syncDSP()
-                            Task { [weak self] in
-                                await self?.dsp.attach(to: item, asset: asset)
-                            }
-                        }
-                        if resumeAt > 1 {
-                            self.seek(to: resumeAt)
-                        }
-                        self.updateLockScreen()
-                        self.triggerProactivePreload()
-                        Task { [weak self, weak item] in
-                            guard let self, let item else { return }
-                            let rawTime = try? await item.asset.load(.duration)
-                            let assetSecs = rawTime.map(CMTimeGetSeconds)
-                            guard self.current?.id == track.id, self.activePlayer.currentItem === item else { return }
-                            let finalDur = self.resolveDuration(
-                                trackSeconds: track.seconds,
-                                streamDuration: streamDur,
-                                assetDuration: assetSecs
-                            )
-                            if finalDur > 0 {
-                                self.activeAuthoritativeDuration = finalDur
-                                self.duration = finalDur
-                                if let ad = assetSecs, ad.isFinite, ad > finalDur + 4.0 {
-                                    item.forwardPlaybackEndTime = CMTime(seconds: finalDur + 0.5, preferredTimescale: 1000)
-                                }
-                                self.updateLockScreen()
-                            }
-                        }
-                    } else if status == .failed {
-                        if !isRetry {
-                            self.streamCache.removeValue(forKey: track.id)
-                            Task { await ZsoundAudioExtractor.shared.evict(videoId: track.id) }
-                            self.loadTask?.cancel()
-                            self.loadTask = Task { [weak self] in
-                                await self?.loadAndPlay(track: track, resumeAt: resumeAt, isRetry: true)
-                            }
-                            return
-                        }
-                        self.isLoading = false
-                        self.isBuffering = false
-                        self.isPlaying = false
-                        let msg = item?.error?.localizedDescription ?? "Flux audio illisible"
-                        self.showToast(msg)
-                        self.updateLockScreen()
-                    }
-                }
+            attachActiveStatusWatch(
+                to: item,
+                asset: asset,
+                track: track,
+                resumeAt: resumeAt,
+                streamDur: streamDur,
+                isHLS: format.isHLS,
+                isRetry: isRetry
+            )
 
             activeLoudnessDb = resolved.loudnessDb
             loadedTrackId = track.id
@@ -700,6 +632,40 @@ final class PlayerEngine: ObservableObject {
             dsp.updateHiFiEnhancer(false)
             setPlaying(true)
             fetchLockScreenArtwork(for: track)
+
+            // Weak-network fast fallback (> 850 ms stall on high-bitrate stream)
+            fallbackTask?.cancel()
+            if format.kbps > 150,
+               let fallbackFmt = ZsoundAudioExtractor.pickFastFallbackFormat(from: resolved, excluding: format.itag) {
+                fallbackTask = Task { [weak self, weak item] in
+                    try? await Task.sleep(nanoseconds: 850_000_000)
+                    guard !Task.isCancelled, let self, let item else { return }
+                    guard self.current?.id == track.id,
+                          self.activePlayer.currentItem === item,
+                          item.status != .readyToPlay,
+                          self.activePlayer.timeControlStatus != .playing,
+                          self.isPlaying
+                    else { return }
+                    self.switchToFallbackFormat(
+                        track: track,
+                        resolved: resolved,
+                        format: fallbackFmt,
+                        requested: requested,
+                        resumeAt: max(resumeAt, self.currentTime),
+                        preferredDiskFormat: format
+                    )
+                }
+            }
+
+            // Progressive background disk cache after 2.5 s of active playback
+            diskCacheScheduleTask?.cancel()
+            if !format.isHLS && !(isCellular && library.dataSaver) {
+                diskCacheScheduleTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    guard !Task.isCancelled, let self, self.current?.id == track.id, self.isPlaying else { return }
+                    await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: track.id, format: format, quality: effective)
+                }
+            }
         } catch {
             guard current?.id == track.id else { return }
             isLoading = false
@@ -714,8 +680,188 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
+    private func playLocalFile(
+        track: Track,
+        localURL: URL,
+        resumeAt: Double,
+        quality: AudioQuality,
+        codec: String,
+        kbps: Int,
+        sampleRate: Int,
+        bitDepth: Int?,
+        networkLabel: String
+    ) async {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        refreshAudioOutputRoute()
+        guard !Task.isCancelled, current?.id == track.id else { return }
+
+        let asset = AVURLAsset(url: localURL)
+        await preloadAssetKeys(asset)
+        guard !Task.isCancelled, current?.id == track.id else { return }
+
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 10.0
+        item.audioTimePitchAlgorithm = .timeDomain
+        syncDSP()
+        Task { [weak self] in
+            await self?.dsp.attach(to: item, asset: asset)
+        }
+
+        let initialDur = resolveDuration(trackSeconds: track.seconds, streamDuration: nil, assetDuration: nil)
+        activeAuthoritativeDuration = initialDur > 0 ? initialDur : nil
+        if initialDur > 0 {
+            duration = initialDur
+        }
+
+        attachActiveStatusWatch(
+            to: item,
+            asset: asset,
+            track: track,
+            resumeAt: resumeAt,
+            streamDur: nil,
+            isHLS: false,
+            isRetry: true
+        )
+
+        activeLoudnessDb = nil
+        applyLoudnessNormalization(nil)
+        loadedTrackId = track.id
+        rateLimitedUntil = nil
+        activePlayer.replaceCurrentItem(with: item)
+        streamMeta = StreamMeta(
+            requestedQuality: quality,
+            effectiveQuality: quality,
+            codec: codec,
+            kbps: kbps,
+            sampleRate: sampleRate,
+            itag: 0,
+            loudnessDb: nil,
+            networkLabel: networkLabel,
+            bitDepth: bitDepth
+        )
+        dsp.updateHiFiEnhancer(false)
+        setPlaying(true)
+        fetchLockScreenArtwork(for: track)
+    }
+
+    private func switchToFallbackFormat(
+        track: Track,
+        resolved: ResolvedStream,
+        format: AudioFormat,
+        requested: AudioQuality,
+        resumeAt: Double,
+        preferredDiskFormat: AudioFormat
+    ) {
+        let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+        let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 10.0
+        item.audioTimePitchAlgorithm = .timeDomain
+        syncDSP()
+        Task { [weak self] in
+            await self?.dsp.attach(to: item, asset: asset)
+        }
+        let streamDur = format.durationSeconds ?? resolved.durationSeconds
+        attachActiveStatusWatch(
+            to: item,
+            asset: asset,
+            track: track,
+            resumeAt: resumeAt,
+            streamDur: streamDur,
+            isHLS: false,
+            isRetry: false
+        )
+        activePlayer.replaceCurrentItem(with: item)
+        streamMeta = StreamMeta(
+            requestedQuality: requested,
+            effectiveQuality: .normal,
+            codec: format.codec,
+            kbps: format.kbps,
+            sampleRate: format.sampleRate,
+            itag: format.itag,
+            loudnessDb: resolved.loudnessDb,
+            networkLabel: "\(networkLabel) · Rapide",
+            bitDepth: format.bitDepth
+        )
+        activePlayer.playImmediately(atRate: Float(library.playbackSpeed))
+        if !(isCellular && library.dataSaver) && !preferredDiskFormat.isHLS {
+            Task {
+                await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: track.id, format: preferredDiskFormat, quality: .zs)
+            }
+        }
+    }
+
+    private func attachActiveStatusWatch(
+        to item: AVPlayerItem,
+        asset: AVURLAsset,
+        track: Track,
+        resumeAt: Double,
+        streamDur: Double?,
+        isHLS: Bool,
+        isRetry: Bool
+    ) {
+        statusWatch = item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak item] status in
+                guard let self, self.current?.id == track.id else { return }
+                if status == .readyToPlay {
+                    self.fallbackTask?.cancel()
+                    self.fallbackTask = nil
+                    self.isLoading = false
+                    self.isBuffering = false
+                    if !isHLS, let item, item.audioMix == nil {
+                        self.syncDSP()
+                        Task { [weak self] in
+                            await self?.dsp.attach(to: item, asset: asset)
+                        }
+                    }
+                    if resumeAt > 1 {
+                        self.seek(to: resumeAt)
+                    }
+                    self.updateLockScreen()
+                    self.triggerProactivePreload()
+                    Task { [weak self, weak item] in
+                        guard let self, let item else { return }
+                        let rawTime = try? await item.asset.load(.duration)
+                        let assetSecs = rawTime.map(CMTimeGetSeconds)
+                        guard self.current?.id == track.id, self.activePlayer.currentItem === item else { return }
+                        let finalDur = self.resolveDuration(
+                            trackSeconds: track.seconds,
+                            streamDuration: streamDur,
+                            assetDuration: assetSecs
+                        )
+                        if finalDur > 0 {
+                            self.activeAuthoritativeDuration = finalDur
+                            self.duration = finalDur
+                            if let ad = assetSecs, ad.isFinite, ad > finalDur + 4.0 {
+                                item.forwardPlaybackEndTime = CMTime(seconds: finalDur + 0.5, preferredTimescale: 1000)
+                            }
+                            self.updateLockScreen()
+                        }
+                    }
+                } else if status == .failed {
+                    self.fallbackTask?.cancel()
+                    self.fallbackTask = nil
+                    if !isRetry {
+                        self.streamCache.removeValue(forKey: track.id)
+                        Task { await ZsoundAudioExtractor.shared.evict(videoId: track.id) }
+                        self.loadTask?.cancel()
+                        self.loadTask = Task { [weak self] in
+                            await self?.loadAndPlay(track: track, resumeAt: resumeAt, isRetry: true)
+                        }
+                        return
+                    }
+                    self.isLoading = false
+                    self.isBuffering = false
+                    self.isPlaying = false
+                    let msg = item?.error?.localizedDescription ?? "Flux audio illisible"
+                    self.showToast(msg)
+                    self.updateLockScreen()
+                }
+            }
+    }
+
     private func targetGain(for loudnessDb: Double?) -> Float {
-        if isDirectLosslessMode { return 1.0 }
         if library.normalizeVolume, let db = loudnessDb, db > 0 {
             return Float(min(1.0, max(0.25, pow(10.0, -db / 20.0))))
         }
@@ -809,7 +955,14 @@ final class PlayerEngine: ObservableObject {
         if currentTime > 3 || index <= 0 {
             seek(to: 0)
         } else {
-            playAt(index - 1, direction: -1)
+            let targetIdx = index - 1
+            if previousIndex == targetIdx,
+               previousTrack?.id == queue[targetIdx].id,
+               previousPlayer.currentItem?.status == .readyToPlay {
+                promotePreviousInstant()
+                return
+            }
+            playAt(targetIdx, direction: -1)
         }
     }
 
@@ -839,6 +992,7 @@ final class PlayerEngine: ObservableObject {
             originalOrder = nil
             index = queue.firstIndex(where: { $0.id == cur.id }) ?? 0
         }
+        triggerProactivePreload()
         showToast(shuffle ? (library.smartShuffle ? "Smart Shuffle activé" : "Lecture aléatoire activée") : "Lecture aléatoire désactivée")
     }
 
@@ -855,6 +1009,8 @@ final class PlayerEngine: ObservableObject {
             return
         }
         queue.insert(track, at: min(index + 1, queue.count))
+        cancelCrossfade()
+        triggerProactivePreload()
         showToast("Sera lu ensuite")
     }
 
@@ -988,7 +1144,54 @@ final class PlayerEngine: ObservableObject {
 
     func clearStreamCache() {
         streamCache.removeAll()
-        Task { await ZsoundAudioExtractor.shared.clearCache() }
+        prewarmedIds.removeAll()
+        Task {
+            await ZsoundAudioExtractor.shared.clearCache()
+            await ZsoundAudioDiskCache.shared.clearAll()
+        }
+    }
+
+    func prewarm(tracks: [Track], limit: Int = 3) {
+        guard !library.offlineMode, !(isCellular && library.dataSaver) else { return }
+        var picks: [Track] = []
+        for t in tracks where picks.count < limit {
+            if !prewarmedIds.contains(t.id) && streamCache[t.id] == nil {
+                prewarmedIds.insert(t.id)
+                picks.append(t)
+            }
+        }
+        if prewarmedIds.count > 140 {
+            prewarmedIds.removeAll(keepingCapacity: true)
+        }
+        guard !picks.isEmpty else { return }
+        Task(priority: .utility) { [weak self] in
+            for t in picks {
+                guard let self, !Task.isCancelled else { break }
+                if self.offline.localAudioURL(for: t.id) != nil { continue }
+                if await ZsoundAudioDiskCache.shared.isCached(t.id) { continue }
+                _ = try? await self.resolveCached(for: t)
+                let thumb = sizedThumb(t.thumbnail, px: 544)
+                if !thumb.isEmpty {
+                    _ = await ImageLoader.shared.load(thumb)
+                }
+            }
+        }
+    }
+
+    func prewarmTouchDown(_ track: Track) {
+        guard !library.offlineMode, !(isCellular && library.dataSaver) else { return }
+        if offline.localAudioURL(for: track.id) != nil { return }
+        if prewarmedIds.contains(track.id) && streamCache[track.id] != nil { return }
+        prewarmedIds.insert(track.id)
+        Task(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            if await ZsoundAudioDiskCache.shared.isCached(track.id) { return }
+            _ = try? await self.resolveCached(for: track)
+            let thumb = sizedThumb(track.thumbnail, px: 720)
+            if !thumb.isEmpty {
+                _ = await ImageLoader.shared.load(thumb)
+            }
+        }
     }
 
     func showToast(_ msg: String) {
@@ -1176,13 +1379,199 @@ final class PlayerEngine: ObservableObject {
            standbyIndex != nextIdx {
             prepareStandbyDeck(for: nextIdx)
         }
+        if index > 0, queue.indices.contains(index - 1), previousIndex != (index - 1) {
+            preparePreviousDeck(for: index - 1)
+        }
         if index > 0, queue.indices.contains(index - 1) {
             let prevThumb = sizedThumb(queue[index - 1].thumbnail, px: 720)
             if !prevThumb.isEmpty {
                 Task { _ = await ImageLoader.shared.load(prevThumb) }
             }
         }
-        prefetchUpcoming(count: 2)
+        prefetchUpcoming(count: 3)
+    }
+
+    private func clearPreviousDeck() {
+        previousLoadTask?.cancel()
+        previousLoadTask = nil
+        previousStatusWatch = nil
+        previousPlayer.pause()
+        previousPlayer.replaceCurrentItem(with: nil)
+        previousTrack = nil
+        previousIndex = nil
+        previousStreamMeta = nil
+        previousLoudnessDb = nil
+        previousAuthoritativeDuration = nil
+    }
+
+    private func preparePreviousDeck(for prevIdx: Int) {
+        guard queue.indices.contains(prevIdx) else { return }
+        previousLoadTask?.cancel()
+        previousStatusWatch = nil
+        previousIndex = prevIdx
+        let prevTrack = queue[prevIdx]
+        previousTrack = prevTrack
+
+        previousLoadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let localURL = self.offline.localAudioURL(for: prevTrack.id),
+                   let attrs = try? FileManager.default.attributesOfItem(atPath: localURL.path),
+                   (attrs[.size] as? Int64 ?? 0) > 1024 {
+                    let entry = self.offline.entry(for: prevTrack.id)
+                    let q = entry.flatMap { AudioQuality(rawValue: $0.qualityRaw) } ?? self.library.downloadQuality
+                    await self.loadURLIntoPrevious(
+                        url: localURL,
+                        ua: "",
+                        track: prevTrack,
+                        prevIdx: prevIdx,
+                        streamDur: nil,
+                        loudnessDb: nil,
+                        meta: StreamMeta(requestedQuality: q, effectiveQuality: q, codec: entry?.codec ?? "AAC", kbps: entry?.kbps ?? 256, sampleRate: entry?.sampleRate ?? 44100, itag: 0, loudnessDb: nil, networkLabel: "Hors-ligne", bitDepth: entry?.bitDepth),
+                        isLocal: true
+                    )
+                    return
+                }
+                if let diskHit = await ZsoundAudioDiskCache.shared.cachedFile(for: prevTrack.id) {
+                    let entry = diskHit.entry
+                    let q = AudioQuality(rawValue: entry.qualityRaw) ?? .zs
+                    await self.loadURLIntoPrevious(
+                        url: diskHit.url,
+                        ua: "",
+                        track: prevTrack,
+                        prevIdx: prevIdx,
+                        streamDur: nil,
+                        loudnessDb: nil,
+                        meta: StreamMeta(requestedQuality: q, effectiveQuality: q, codec: entry.codec, kbps: entry.kbps, sampleRate: entry.sampleRate, itag: 0, loudnessDb: nil, networkLabel: "Cache local", bitDepth: entry.bitDepth),
+                        isLocal: true
+                    )
+                    return
+                }
+                guard !self.library.offlineMode, !(self.isCellular && self.library.dataSaver) else {
+                    self.clearPreviousDeck()
+                    return
+                }
+                let resolved = try await self.resolveCached(for: prevTrack)
+                guard !Task.isCancelled, self.previousIndex == prevIdx, self.previousTrack?.id == prevTrack.id else { return }
+                let req: AudioQuality = self.isCellular ? self.library.cellularQuality : self.library.wifiQuality
+                guard let (format, eff) = YouTube.pickFormat(from: resolved, quality: req, isCellular: self.isCellular, isConstrained: self.isConstrained) else { return }
+                let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+                await self.loadURLIntoPrevious(
+                    url: format.url,
+                    ua: ua,
+                    track: prevTrack,
+                    prevIdx: prevIdx,
+                    streamDur: format.durationSeconds ?? resolved.durationSeconds,
+                    loudnessDb: resolved.loudnessDb,
+                    meta: StreamMeta(requestedQuality: req, effectiveQuality: eff, codec: format.codec, kbps: format.kbps, sampleRate: format.sampleRate, itag: format.itag, loudnessDb: resolved.loudnessDb, networkLabel: self.networkLabel, bitDepth: format.bitDepth),
+                    isLocal: false
+                )
+            } catch {
+                if self.previousIndex == prevIdx {
+                    self.clearPreviousDeck()
+                }
+            }
+        }
+    }
+
+    private func loadURLIntoPrevious(
+        url: URL,
+        ua: String,
+        track: Track,
+        prevIdx: Int,
+        streamDur: Double?,
+        loudnessDb: Double?,
+        meta: StreamMeta,
+        isLocal: Bool
+    ) async {
+        let asset = ua.isEmpty ? AVURLAsset(url: url) : AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: ua])
+        await preloadAssetKeys(asset)
+        guard !Task.isCancelled, previousIndex == prevIdx, previousTrack?.id == track.id else { return }
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 8.0
+        item.audioTimePitchAlgorithm = .timeDomain
+        if isLocal || meta.codec != "AAC HLS" {
+            Task { [weak self] in
+                await self?.dsp.attach(to: item, asset: asset)
+            }
+        }
+        let dur = resolveDuration(trackSeconds: track.seconds, streamDuration: streamDur, assetDuration: nil)
+        previousAuthoritativeDuration = dur > 0 ? dur : nil
+        previousLoudnessDb = loudnessDb
+        previousStreamMeta = meta
+        previousStatusWatch = item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard let self, self.previousIndex == prevIdx, self.previousTrack?.id == track.id else { return }
+                if status == .readyToPlay {
+                    self.previousPlayer.preroll(atRate: Float(self.library.playbackSpeed)) { _ in }
+                } else if status == .failed {
+                    self.clearPreviousDeck()
+                }
+            }
+        previousPlayer.volume = 0
+        previousPlayer.replaceCurrentItem(with: item)
+    }
+
+    private func promotePreviousInstant() {
+        guard let prevIdx = previousIndex, let prevTrack = previousTrack, queue.indices.contains(prevIdx) else { return }
+        cancelCrossfade()
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        diskCacheScheduleTask?.cancel()
+        diskCacheScheduleTask = nil
+        commitListen()
+        if let obs = timeObserver {
+            activePlayer.removeTimeObserver(obs)
+            timeObserver = nil
+        }
+        activePlayer.pause()
+        activePlayer.replaceCurrentItem(with: nil)
+        previousStatusWatch = nil
+        previousLoadTask?.cancel()
+        previousLoadTask = nil
+
+        swap(&activePlayer, &previousPlayer)
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        timeObserver = activePlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            Task { @MainActor in self?.tickTime(time.seconds) }
+        }
+
+        activeLoudnessDb = previousLoudnessDb
+        activeAuthoritativeDuration = previousAuthoritativeDuration
+        activePlayer.volume = targetGain(for: activeLoudnessDb)
+        activePlayer.playImmediately(atRate: Float(library.playbackSpeed))
+
+        index = prevIdx
+        current = prevTrack
+        trackChangeDirection = -1
+        listenedTrack = prevTrack
+        listenedSeconds = 0
+        loadedTrackId = prevTrack.id
+        streamMeta = previousStreamMeta
+        if let curItem = activePlayer.currentItem, let asset = curItem.asset as? AVURLAsset {
+            attachActiveStatusWatch(to: curItem, asset: asset, track: prevTrack, resumeAt: 0, streamDur: previousAuthoritativeDuration, isHLS: false, isRetry: true)
+        }
+        dsp.updateHiFiEnhancer(false)
+        currentTime = 0
+        duration = previousAuthoritativeDuration ?? Double(prevTrack.seconds)
+        lastSecondCounted = 0
+        isLoading = false
+        isBuffering = false
+        isPlaying = true
+        currentArtworkImage = nil
+
+        previousTrack = nil
+        previousIndex = nil
+        previousStreamMeta = nil
+        previousLoudnessDb = nil
+        previousAuthoritativeDuration = nil
+
+        library.recordTrackPlay(prevTrack)
+        saveSession()
+        updateLockScreen()
+        fetchLockScreenArtwork(for: prevTrack)
+        triggerProactivePreload()
     }
 
     private func prepareStandbyDeck(for nextIdx: Int) {
@@ -1246,6 +1635,56 @@ final class PlayerEngine: ObservableObject {
                     return
                 }
 
+                if let diskHit = await ZsoundAudioDiskCache.shared.cachedFile(for: nextTrack.id) {
+                    let entry = diskHit.entry
+                    let asset = AVURLAsset(url: diskHit.url)
+                    await self.preloadAssetKeys(asset)
+                    guard !Task.isCancelled, self.standbyIndex == nextIdx, self.standbyTrack?.id == nextTrack.id else { return }
+                    let item = AVPlayerItem(asset: asset)
+                    item.preferredForwardBufferDuration = 10.0
+                    item.audioTimePitchAlgorithm = .timeDomain
+                    self.syncDSP()
+                    Task { [weak self] in
+                        await self?.dsp.attach(to: item, asset: asset)
+                    }
+                    let nextAuthDur = self.resolveDuration(trackSeconds: nextTrack.seconds, streamDuration: nil, assetDuration: nil)
+                    self.standbyAuthoritativeDuration = nextAuthDur > 0 ? nextAuthDur : nil
+                    self.standbyLoudnessDb = nil
+                    let q = AudioQuality(rawValue: entry.qualityRaw) ?? .zs
+                    self.standbyStreamMeta = StreamMeta(
+                        requestedQuality: q,
+                        effectiveQuality: q,
+                        codec: entry.codec,
+                        kbps: entry.kbps,
+                        sampleRate: entry.sampleRate,
+                        itag: 0,
+                        loudnessDb: nil,
+                        networkLabel: "Cache local",
+                        bitDepth: entry.bitDepth
+                    )
+                    self.standbyStatusWatch = item.publisher(for: \.status)
+                        .receive(on: DispatchQueue.main)
+                        .sink { [weak self] status in
+                            guard let self, self.standbyIndex == nextIdx, self.standbyTrack?.id == nextTrack.id else { return }
+                            if status == .readyToPlay {
+                                self.standbyPlayer.preroll(atRate: Float(self.library.playbackSpeed)) { _ in }
+                                let rem = self.duration - self.currentTime
+                                let cf = self.effectiveCrossfadeSeconds
+                                if cf > 0, self.isPlaying, self.repeatMode != .one, !self.sleepAtEndOfTrack,
+                                   !self.isCrossfading, rem <= cf, rem > 0.25 {
+                                    self.beginCrossfade(remaining: rem)
+                                }
+                            } else if status == .failed {
+                                self.standbyIndex = nil
+                                self.standbyTrack = nil
+                                self.standbyStatusWatch = nil
+                            }
+                        }
+                    self.standbyPlayer.volume = 0
+                    self.standbyPlayer.replaceCurrentItem(with: item)
+                    return
+                }
+
                 guard !self.library.offlineMode else {
                     self.standbyIndex = nil
                     self.standbyTrack = nil
@@ -1266,13 +1705,20 @@ final class PlayerEngine: ObservableObject {
 
                 let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
                 let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
+                await self.preloadAssetKeys(asset)
+                guard !Task.isCancelled, self.standbyIndex == nextIdx, self.standbyTrack?.id == nextTrack.id else { return }
                 let item = AVPlayerItem(asset: asset)
-                item.preferredForwardBufferDuration = 8.0
+                item.preferredForwardBufferDuration = 10.0
                 item.audioTimePitchAlgorithm = .timeDomain
                 self.syncDSP()
                 if !format.isHLS {
                     Task { [weak self] in
                         await self?.dsp.attach(to: item, asset: asset)
+                    }
+                    if !self.isCellular && !self.library.dataSaver {
+                        Task {
+                            await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: nextTrack.id, format: format, quality: effective)
+                        }
                     }
                 }
                 let nextStreamDur = format.durationSeconds ?? resolved.durationSeconds
@@ -1338,10 +1784,13 @@ final class PlayerEngine: ObservableObject {
         isCrossfading = true
         crossfadeDuration = min(library.crossfadeSeconds, max(0.5, remaining))
         crossfadeStart = Date()
+        outgoingStartVolume = max(0.05, activePlayer.volume)
 
         standbyStatusWatch = nil
         standbyLoadTask?.cancel()
         standbyLoadTask = nil
+        fallbackTask?.cancel()
+        fallbackTask = nil
 
         standbyPlayer.volume = 0
         standbyPlayer.playImmediately(atRate: Float(library.playbackSpeed))
@@ -1363,6 +1812,9 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
+        if let curItem = activePlayer.currentItem, let asset = curItem.asset as? AVURLAsset {
+            attachActiveStatusWatch(to: curItem, asset: asset, track: nextTrack, resumeAt: 0, streamDur: standbyAuthoritativeDuration, isHLS: false, isRetry: true)
+        }
         dsp.updateHiFiEnhancer(false)
         currentTime = max(0, activePlayer.currentTime().seconds.isFinite ? activePlayer.currentTime().seconds : 0)
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
@@ -1405,7 +1857,7 @@ final class PlayerEngine: ObservableObject {
         let t = min(1.0, Date().timeIntervalSince(start) / dur)
         let (outG, inG) = ZSEqualizerDSP.equalPowerCrossfade(progress: t)
         // activePlayer = incoming track (fade-in), standbyPlayer = outgoing track (fade-out)
-        standbyPlayer.volume = outG * targetGain(for: outgoingLoudnessDb)
+        standbyPlayer.volume = outG * outgoingStartVolume
         activePlayer.volume = inG * targetGain(for: activeLoudnessDb)
         if t >= 1.0 {
             finishCrossfade()
@@ -1457,6 +1909,9 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
+        if let curItem = activePlayer.currentItem, let asset = curItem.asset as? AVURLAsset {
+            attachActiveStatusWatch(to: curItem, asset: asset, track: nextTrack, resumeAt: 0, streamDur: standbyAuthoritativeDuration, isHLS: false, isRetry: true)
+        }
         dsp.updateHiFiEnhancer(false)
         currentTime = 0
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
@@ -1685,5 +2140,10 @@ final class PlayerEngine: ObservableObject {
         duration = Double(saved.queue[saved.index].seconds)
         resumeAtOnFirstPlay = saved.time
         updateLockScreen()
+        var toWarm: [Track] = [saved.queue[saved.index]]
+        if saved.queue.indices.contains(saved.index + 1) {
+            toWarm.append(saved.queue[saved.index + 1])
+        }
+        prewarm(tracks: toWarm, limit: 2)
     }
 }
