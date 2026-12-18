@@ -173,6 +173,7 @@ enum YouTube {
 
     static func clearCache() async {
         await responseCache.clearAll()
+        await ZsoundAudioExtractor.shared.clearCache()
     }
 
     private static let session: URLSession = {
@@ -309,31 +310,37 @@ enum YouTube {
         if let hit = await responseCache.getNewReleases() {
             return hit
         }
-        guard let json = try? await browse(browseId: "FEmusic_new_releases") else {
-            return []
-        }
-        let cols = sectionsOf(json).compactMap { section -> [CollectionItem]? in
-            if let shelf = parseShelf(section["musicCarouselShelfRenderer"]) {
-                return shelf.collections
-            }
-            if let grid = section["gridRenderer"] as? [String: Any] {
-                let items = (grid["items"] as? [[String: Any]]) ?? []
-                return items.compactMap { item -> CollectionItem? in
-                    guard let r = item["musicTwoRowItemRenderer"] as? [String: Any],
-                          let id = browseId(r),
-                          let kind = kindOf(id)
-                    else { return nil }
-                    return CollectionItem(
-                        id: id,
-                        kind: kind,
-                        title: text(r["title"]),
-                        subtitle: text(r["subtitle"]),
-                        thumbnail: thumbs(r)
-                    )
+        async let mainTask = try? browse(browseId: "FEmusic_new_releases")
+        async let albumsTask = try? browse(browseId: "FEmusic_new_releases_albums")
+        let responses = [await mainTask, await albumsTask].compactMap { $0 }
+        guard !responses.isEmpty else { return [] }
+
+        var cols: [CollectionItem] = []
+        for json in responses {
+            let extracted = sectionsOf(json).compactMap { section -> [CollectionItem]? in
+                if let shelf = parseShelf(section["musicCarouselShelfRenderer"]) {
+                    return shelf.collections
                 }
-            }
-            return nil
-        }.flatMap { $0 }
+                if let grid = section["gridRenderer"] as? [String: Any] {
+                    let items = (grid["items"] as? [[String: Any]]) ?? []
+                    return items.compactMap { item -> CollectionItem? in
+                        guard let r = item["musicTwoRowItemRenderer"] as? [String: Any],
+                              let id = browseId(r),
+                              let kind = kindOf(id)
+                        else { return nil }
+                        return CollectionItem(
+                            id: id,
+                            kind: kind,
+                            title: text(r["title"]),
+                            subtitle: text(r["subtitle"]),
+                            thumbnail: thumbs(r)
+                        )
+                    }
+                }
+                return nil
+            }.flatMap { $0 }
+            cols.append(contentsOf: extracted)
+        }
 
         var seen = Set<String>()
         let unique = cols.filter { seen.insert($0.id).inserted }
@@ -530,7 +537,7 @@ enum YouTube {
         }
 
         let isAlbum = id.hasPrefix("MPRE")
-        let tracks = items.compactMap { item in
+        let rawTracks = items.compactMap { item in
             parseListItem(
                 item["musicResponsiveListItemRenderer"] as? [String: Any],
                 fallbackArtist: artist.isEmpty ? nil : artist,
@@ -540,6 +547,7 @@ enum YouTube {
                 fallbackThumb: thumbnail
             )
         }
+        let tracks = AudioVersionFilter.deduplicateTracks(rawTracks, preserveOrder: true)
 
         let page = CollectionPage(
             id: id,
@@ -618,9 +626,10 @@ enum YouTube {
         let panel = (queue?["content"] as? [String: Any])?["playlistPanelRenderer"] as? [String: Any]
         let items = (panel?["contents"] as? [[String: Any]]) ?? []
         let keepSeed = listId.hasPrefix("RDEM")
-        let out = items
+        let rawOut = items
             .compactMap { parsePanelItem($0["playlistPanelVideoRenderer"] as? [String: Any]) }
             .filter { keepSeed || $0.id != videoId }
+        let out = AudioVersionFilter.deduplicateTracks(rawOut, preserveOrder: true)
         if !out.isEmpty { await responseCache.setRadio(cacheKey, out) }
         return out
     }
@@ -679,7 +688,8 @@ enum YouTube {
             profile: profile,
             limit: limit
         )
-        return smart.isEmpty ? Array(algoMixed.prefix(limit)) : smart
+        let chosen = smart.isEmpty ? Array(algoMixed.prefix(limit)) : smart
+        return AudioVersionFilter.deduplicateTracks(chosen, preserveOrder: true)
     }
 
     /// Generates Discover Weekly from up to 4 diverse taste-profile seeds in parallel.
@@ -714,270 +724,16 @@ enum YouTube {
         )
     }
 
-    // MARK: - Audio Stream Resolution (from the phone itself, PC-parity multi-client fallback)
-
-    private struct PlayerClientConfig {
-        let id: String
-        let name: String
-        let version: String
-        let userAgent: String
-        let fields: [String: Any]
-    }
-
-    private static let iosProducerClient = PlayerClientConfig(
-        id: "92",
-        name: "IOS_PRODUCER",
-        version: "0.147.945",
-        userAgent: producerUserAgent,
-        fields: [
-            "clientName": "IOS_PRODUCER",
-            "clientVersion": "0.147.945",
-            "deviceMake": "Apple",
-            "deviceModel": "iPhone16,2",
-            "osName": "iPhone",
-            "osVersion": "18.3.2.22D82",
-            "hl": "fr",
-            "gl": "FR",
-        ]
-    )
-
-    private static let androidVRClient = PlayerClientConfig(
-        id: "28",
-        name: "ANDROID_VR",
-        version: "1.65.10",
-        userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        fields: [
-            "clientName": "ANDROID_VR",
-            "clientVersion": "1.65.10",
-            "deviceMake": "Oculus",
-            "deviceModel": "Quest 3",
-            "androidSdkVersion": 32,
-            "osName": "Android",
-            "osVersion": "12L",
-            "hl": "fr",
-            "gl": "FR",
-        ]
-    )
-
-    private static let iosClient = PlayerClientConfig(
-        id: "5",
-        name: "IOS",
-        version: "20.10.4",
-        userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-        fields: [
-            "clientName": "IOS",
-            "clientVersion": "20.10.4",
-            "deviceMake": "Apple",
-            "deviceModel": "iPhone16,2",
-            "osName": "iPhone",
-            "osVersion": "18.3.2.22D82",
-            "hl": "fr",
-            "gl": "FR",
-        ]
-    )
-
-    private static func fetchPlayer(
-        client: PlayerClientConfig,
-        videoId: String,
-        visitorData: String?
-    ) async throws -> [String: Any]? {
-        var clientDict = client.fields
-        if let visitorData, !visitorData.isEmpty {
-            clientDict["visitorData"] = visitorData
-        }
-        let body: [String: Any] = [
-            "context": ["client": clientDict],
-            "videoId": videoId,
-            "contentCheckOk": true,
-            "racyCheckOk": true,
-        ]
-        var headers: [String: String] = [
-            "Origin": "https://www.youtube.com",
-            "User-Agent": client.userAgent,
-            "X-YouTube-Client-Name": client.id,
-            "X-YouTube-Client-Version": client.version,
-        ]
-        if let visitorData, !visitorData.isEmpty {
-            headers["X-Goog-Visitor-Id"] = visitorData
-        }
-        return try await post("https://www.youtube.com/youtubei/v1/player", body, headers) as? [String: Any]
-    }
-
-    private static func parseAudioStream(
-        from json: [String: Any]?,
-        userAgent: String
-    ) -> (stream: ResolvedStream?, status: String?, reason: String?) {
-        let playability = json?["playabilityStatus"] as? [String: Any]
-        let status = playability?["status"] as? String
-        let reason = (playability?["reason"] as? String) ?? status
-
-        guard status == "OK" else {
-            return (nil, status, reason)
-        }
-
-        let streaming = json?["streamingData"] as? [String: Any]
-        let adaptive = (streaming?["adaptiveFormats"] as? [[String: Any]]) ?? []
-        var formats: [AudioFormat] = adaptive.compactMap { raw in
-            guard let addr = raw["url"] as? String,
-                  let url = URL(string: addr),
-                  let mime = raw["mimeType"] as? String
-            else { return nil }
-            let lowMime = mime.lowercased()
-            let isFlac = lowMime.hasPrefix("audio/flac") || lowMime.hasPrefix("audio/x-flac") || lowMime.contains("codecs=\"flac")
-            let isAlac = lowMime.contains("alac")
-            let isMp4 = lowMime.hasPrefix("audio/mp4")
-            guard isMp4 || isFlac || isAlac else { return nil }
-            let itag = raw["itag"] as? Int ?? 0
-            let bitrate = (raw["averageBitrate"] as? Int) ?? (raw["bitrate"] as? Int) ?? 0
-            let kbps = Int((Double(bitrate) / 1000.0).rounded())
-            let sampleRate = Int((raw["audioSampleRate"] as? String) ?? "") ?? (raw["audioSampleRate"] as? Int) ?? 44100
-            let length = Int64((raw["contentLength"] as? String) ?? "") ?? Int64(raw["contentLength"] as? Int ?? 0)
-            let durMs = Double((raw["approxDurationMs"] as? String) ?? "") ?? (raw["approxDurationMs"] as? Double)
-            let durSecs: Double? = (durMs ?? 0) > 1000 ? (durMs! / 1000.0) : nil
-            let codecLabel: String = isFlac ? "FLAC" : (isAlac ? "ALAC" : "AAC")
-            let depth: Int? = (isFlac || isAlac) ? (sampleRate > 48000 ? 24 : 16) : nil
-            return AudioFormat(
-                itag: itag,
-                url: url,
-                codec: codecLabel,
-                kbps: kbps > 0 ? kbps : (itag == 139 ? 48 : itag == 141 ? 256 : 128),
-                sampleRate: sampleRate,
-                contentLength: length,
-                isHLS: false,
-                userAgent: userAgent,
-                durationSeconds: durSecs,
-                bitDepth: depth
-            )
-        }
-
-        let videoDetails = json?["videoDetails"] as? [String: Any]
-        let lengthSecsRaw = Double((videoDetails?["lengthSeconds"] as? String) ?? "")
-            ?? (videoDetails?["lengthSeconds"] as? Double)
-            ?? (videoDetails?["lengthSeconds"] as? Int).map(Double.init)
-        let formatDur = formats.compactMap(\.durationSeconds).first(where: { $0 > 1 })
-        let streamDuration: Double? = formatDur ?? ((lengthSecsRaw ?? 0) > 0 ? lengthSecsRaw : nil)
-
-        if formats.isEmpty, let hls = streaming?["hlsManifestUrl"] as? String, let hlsURL = URL(string: hls) {
-            formats.append(AudioFormat(
-                itag: 0,
-                url: hlsURL,
-                codec: "AAC HLS",
-                kbps: 128,
-                sampleRate: 44100,
-                contentLength: 0,
-                isHLS: true,
-                userAgent: userAgent,
-                durationSeconds: streamDuration
-            ))
-        }
-
-        guard !formats.isEmpty else {
-            return (nil, status, "Pas de flux AAC compatible pour ce titre")
-        }
-
-        let audioConfig = (json?["playerConfig"] as? [String: Any])?["audioConfig"] as? [String: Any]
-        let loudnessDb = audioConfig?["loudnessDb"] as? Double
-
-        let exp = formats.compactMap { format -> Date? in
-            guard let comp = URLComponents(url: format.url, resolvingAgainstBaseURL: false),
-                  let raw = comp.queryItems?.first(where: { $0.name == "expire" })?.value,
-                  let ts = TimeInterval(raw)
-            else { return nil }
-            return Date(timeIntervalSince1970: ts)
-        }.min() ?? Date().addingTimeInterval(4 * 3600)
-
-        return (ResolvedStream(
-            formats: formats,
-            loudnessDb: loudnessDb,
-            expiresAt: exp.addingTimeInterval(-600),
-            durationSeconds: streamDuration
-        ), status, nil)
-    }
+    // MARK: - Audio Stream Resolution (delegated to maison ZsoundAudioExtractor)
 
     static func resolveAudio(_ videoId: String) async throws -> ResolvedStream {
-        var lastStatus: String?
-        var lastReason: String?
-        var primaryStream: ResolvedStream?
-
-        // 1. IOS_PRODUCER without stale web visitorData (fast AAC MP4)
-        if let json = try? await fetchPlayer(client: iosProducerClient, videoId: videoId, visitorData: nil) {
-            let parsed = parseAudioStream(from: json, userAgent: iosProducerClient.userAgent)
-            if let stream = parsed.stream {
-                let hasHigh = stream.formats.contains { $0.isLossless || $0.kbps >= 192 }
-                if hasHigh { return stream }
-                primaryStream = stream
-            } else {
-                lastStatus = parsed.status
-                lastReason = parsed.reason
-            }
-        }
-
-        // 2. Fallback or higher-bitrate upgrade via ANDROID_VR & standard IOS client
-        let cachedVisitor = await visitor.get()
-        if let json = try? await fetchPlayer(client: androidVRClient, videoId: videoId, visitorData: cachedVisitor) {
-            let parsed = parseAudioStream(from: json, userAgent: androidVRClient.userAgent)
-            if let stream = parsed.stream {
-                if let merged = mergeResolvedStreams(primaryStream, stream) {
-                    if merged.formats.contains(where: { $0.isLossless || $0.kbps >= 192 }) || primaryStream == nil {
-                        return merged
-                    }
-                    primaryStream = merged
-                } else {
-                    return stream
-                }
-            } else {
-                lastStatus = parsed.status
-                lastReason = parsed.reason
-            }
-        }
-
-        // 3. Final fallback / upgrade on standard IOS client (fresh single/release coverage & 256k checks)
-        if let json = try? await fetchPlayer(client: iosClient, videoId: videoId, visitorData: nil) {
-            let parsed = parseAudioStream(from: json, userAgent: iosClient.userAgent)
-            if let stream = parsed.stream {
-                return mergeResolvedStreams(primaryStream, stream) ?? stream
-            }
-            lastStatus = parsed.status
-            lastReason = parsed.reason
-        }
-
-        if let primaryStream { return primaryStream }
-
-        if lastStatus == "LOGIN_REQUIRED" {
-            throw Failure("YouTube limite temporairement cette connexion Wi-Fi (anti-bot). Passe en 4G/5G ou réessaie dans quelques minutes.")
-        }
-        throw Failure("YouTube refuse ce titre : \(lastReason ?? "indisponible")")
-    }
-
-    private static func mergeResolvedStreams(_ base: ResolvedStream?, _ extra: ResolvedStream) -> ResolvedStream? {
-        guard let base else { return extra }
-        var byItag: [Int: AudioFormat] = [:]
-        for f in base.formats + extra.formats {
-            if let cur = byItag[f.itag] {
-                if (f.isLossless && !cur.isLossless) || f.kbps > cur.kbps || (f.kbps == cur.kbps && f.sampleRate > cur.sampleRate) {
-                    byItag[f.itag] = f
-                }
-            } else {
-                byItag[f.itag] = f
-            }
-        }
-        let sorted = byItag.values.sorted { lhs, rhs in
-            if lhs.isLossless != rhs.isLossless { return lhs.isLossless }
-            if lhs.kbps != rhs.kbps { return lhs.kbps > rhs.kbps }
-            return lhs.sampleRate > rhs.sampleRate
-        }
-        return ResolvedStream(
-            formats: sorted,
-            loudnessDb: base.loudnessDb ?? extra.loudnessDb,
-            expiresAt: min(base.expiresAt, extra.expiresAt),
-            durationSeconds: base.durationSeconds ?? extra.durationSeconds
-        )
+        try await ZsoundAudioExtractor.shared.resolve(videoId: videoId)
     }
 
     static func audioURL(_ id: String) async throws -> URL {
         let resolved = try await resolveAudio(id)
         guard let picked = pickFormat(from: resolved, quality: .zs, isCellular: false, isConstrained: false) else {
-            throw Failure("Pas de flux AAC pour ce titre")
+            throw Failure("Pas de flux audio compatible pour ce titre")
         }
         return picked.0.url
     }
@@ -989,39 +745,12 @@ enum YouTube {
         isCellular: Bool,
         isConstrained: Bool
     ) -> (AudioFormat, AudioQuality)? {
-        guard !resolved.formats.isEmpty else { return nil }
-        let effective: AudioQuality
-        switch quality {
-        case .auto:
-            if isConstrained { effective = .low }
-            else if isCellular { effective = .normal }
-            else { effective = .zs }
-        default:
-            effective = quality
-        }
-
-        let formats = resolved.formats
-        switch effective {
-        case .low:
-            if let f = formats.first(where: { $0.itag == 139 }) { return (f, .low) }
-            if let minF = formats.min(by: { $0.kbps < $1.kbps }) { return (minF, .low) }
-        case .normal:
-            if let f = formats.first(where: { $0.itag == 140 }) { return (f, .normal) }
-            if let near = formats.min(by: { abs($0.kbps - 128) < abs($1.kbps - 128) }) { return (near, .normal) }
-        case .zs, .auto:
-            if let lossless = formats
-                .filter(\.isLossless)
-                .max(by: { ($0.sampleRate, $0.bitDepth ?? 16, $0.kbps) < ($1.sampleRate, $1.bitDepth ?? 16, $1.kbps) }) {
-                return (lossless, .zs)
-            }
-            if let f = formats.filter({ $0.itag == 141 || $0.kbps >= 256 }).max(by: { ($0.kbps, $0.sampleRate) < ($1.kbps, $1.sampleRate) }) {
-                return (f, .zs)
-            }
-            if let maxF = formats.max(by: { ($0.kbps, $0.sampleRate) < ($1.kbps, $1.sampleRate) }) {
-                return (maxF, .zs)
-            }
-        }
-        return formats.first.map { ($0, effective) }
+        ZsoundAudioExtractor.pickFormat(
+            from: resolved,
+            quality: quality,
+            isCellular: isCellular,
+            isConstrained: isConstrained
+        )
     }
 
     // MARK: - Parsers (tested in ios/check)
@@ -1182,7 +911,8 @@ enum YouTube {
                 ))
             }
         }
-        return (tracks.isEmpty && collections.isEmpty) ? nil : Shelf(title: title, tracks: tracks, collections: collections)
+        let cleanTracks = AudioVersionFilter.deduplicateTracks(tracks, preserveOrder: true)
+        return (cleanTracks.isEmpty && collections.isEmpty) ? nil : Shelf(title: title, tracks: cleanTracks, collections: collections)
     }
 
     // MARK: - Private InnerTube helpers
@@ -1220,6 +950,7 @@ enum YouTube {
            let rc = dict["responseContext"] as? [String: Any],
            let vd = rc["visitorData"] as? String {
             await visitor.set(vd)
+            await ZsoundAudioExtractor.shared.updateVisitorData(vd)
         }
         return json
     }
@@ -1419,8 +1150,12 @@ enum YouTube {
         let thumb = thumbs(it)
         let titleWatch = (runs(cols.first ?? nil).first?["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]
         let mvt = musicVideoType(overlayWatch?["watchEndpoint"] as? [String: Any]) ?? musicVideoType(titleWatch)
+        let albumTitle = (albumRun?["text"] as? String) ?? fallbackAlbum ?? ""
         let resolvedTitle = title.isEmpty ? "Inconnu" : title
-        let isVideo = isVideoType(mvt) || AudioVersionFilter.isClipTitle(resolvedTitle)
+        let resolvedThumb = thumb.isEmpty ? (fallbackThumb ?? "") : thumb
+        let isVideo = isVideoType(mvt)
+            || AudioVersionFilter.isClipTitle(resolvedTitle)
+            || (AudioVersionFilter.isVideoThumb(resolvedThumb) && !AudioVersionFilter.isOfficialSquareThumb(resolvedThumb) && albumTitle.isEmpty)
 
         return Track(
             id: id,
@@ -1428,10 +1163,10 @@ enum YouTube {
             artist: a.artist,
             artistId: a.artistId ?? fallbackArtistId,
             artists: a.artists.isEmpty ? nil : a.artists,
-            album: (albumRun?["text"] as? String) ?? fallbackAlbum ?? "",
+            album: albumTitle,
             albumId: browseId(albumRun) ?? fallbackAlbumId,
             seconds: parseDuration(durText),
-            thumbnail: thumb.isEmpty ? (fallbackThumb ?? "") : thumb,
+            thumbnail: resolvedThumb,
             isMusicVideo: isVideo
         )
     }

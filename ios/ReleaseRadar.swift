@@ -10,6 +10,8 @@ final class ReleaseRadarStore: ObservableObject {
 
     private struct DiskRadarPayload: Codable {
         let savedAt: Date
+        let fridayKey: String?
+        let dayKey: String?
         let items: [ReleaseRadarItem]
     }
 
@@ -19,7 +21,17 @@ final class ReleaseRadarStore: ObservableObject {
         let releaseType: String?
     }
 
+    private struct EditorialReleaseHint {
+        let title: String
+        let artist: String
+        let releaseDate: Date
+        let releaseType: String
+        let coverURL: String
+    }
+
     private let cacheURL: URL
+    private var cachedFridayKey: String?
+    private var cachedDayKey: String?
     private var refreshTask: Task<Void, Never>?
 
     init() {
@@ -38,36 +50,59 @@ final class ReleaseRadarStore: ObservableObject {
               let decoded = try? JSONDecoder().decode(DiskRadarPayload.self, from: data)
         else { return }
         let now = Date()
+        let curFriday = DiscographyHelper.fridayWeekKey(for: now)
+        let curDay = DiscographyHelper.localDayKey(for: now)
+        // Automatically invalidate stale cache every Friday (and each new release day)
+        if decoded.fridayKey != curFriday || decoded.dayKey != curDay {
+            try? FileManager.default.removeItem(at: cacheURL)
+            items = []
+            lastUpdated = nil
+            cachedFridayKey = nil
+            cachedDayKey = nil
+            return
+        }
         items = decoded.items.filter { item in
-            DiscographyHelper.isWithinFreshnessWindow(
+            item.releaseDate != nil && DiscographyHelper.isWithinFreshnessWindow(
                 date: item.releaseDate,
                 year: item.releaseYear,
-                maxDays: 30,
+                maxDays: 21,
                 now: now
             )
         }
         lastUpdated = decoded.savedAt
+        cachedFridayKey = decoded.fridayKey
+        cachedDayKey = decoded.dayKey
     }
 
     private func saveDiskCache(_ newItems: [ReleaseRadarItem]) {
-        let payload = DiskRadarPayload(savedAt: Date(), items: newItems)
+        let now = Date()
+        let fKey = DiscographyHelper.fridayWeekKey(for: now)
+        let dKey = DiscographyHelper.localDayKey(for: now)
+        let payload = DiskRadarPayload(savedAt: now, fridayKey: fKey, dayKey: dKey, items: newItems)
+        cachedFridayKey = fKey
+        cachedDayKey = dKey
         if let data = try? JSONEncoder().encode(payload) {
             try? data.write(to: cacheURL, options: .atomic)
         }
     }
 
+    private func isCacheStale() -> Bool {
+        let now = Date()
+        let curFriday = DiscographyHelper.fridayWeekKey(for: now)
+        let curDay = DiscographyHelper.localDayKey(for: now)
+        if cachedFridayKey != curFriday || cachedDayKey != curDay { return true }
+        guard let last = lastUpdated, !items.isEmpty else { return true }
+        return now.timeIntervalSince(last) >= 2 * 3600
+    }
+
     func refreshIfStale(library: LibraryStore) {
-        if let last = lastUpdated, Date().timeIntervalSince(last) < 3 * 3600, !items.isEmpty {
-            return
-        }
+        if !isCacheStale() { return }
         refresh(library: library, force: false)
     }
 
     func refresh(library: LibraryStore, force: Bool = true) {
         guard !library.offlineMode else { return }
-        if !force, let last = lastUpdated, Date().timeIntervalSince(last) < 3 * 3600, !items.isEmpty {
-            return
-        }
+        if !force && !isCacheStale() { return }
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             await self?.runRefresh(library: library, forceRefresh: force)
@@ -92,11 +127,6 @@ final class ReleaseRadarStore: ObservableObject {
     private func runRefresh(library: LibraryStore, forceRefresh: Bool) async {
         let followedArtists = library.saved.filter { $0.kind == .artist }
         let topNames = library.topRecommendedArtists(limit: 5)
-        if followedArtists.isEmpty && topNames.isEmpty {
-            items = []
-            isLoading = false
-            return
-        }
 
         isLoading = true
         defer { isLoading = false }
@@ -121,9 +151,11 @@ final class ReleaseRadarStore: ObservableObject {
         var collected: [ReleaseRadarItem] = []
 
         async let globalNewReleasesTask = YouTube.newReleases()
+        async let editorialFRTask = Self.fetchEditorialFRReleases(now: now)
 
         var hintsByArtist: [String: [ItunesReleaseHint]] = [:]
 
+        // 1. Followed & top-affinity artists discographies + exact iTunes FR release dates
         await withTaskGroup(of: (String, [ItunesReleaseHint], [ReleaseRadarItem]).self) { group in
             for target in targets {
                 group.addTask {
@@ -135,7 +167,6 @@ final class ReleaseRadarStore: ObservableObject {
                     let artistDisplay = page.name.isEmpty ? target.name : page.name
                     let discog = DiscographyHelper.categorize(artist: page, now: now)
 
-                    // Collect singles, albums/EPs AND recent "Apparaît sur" feats
                     var candidates: [(col: CollectionItem, isTopInShelf: Bool)] = []
                     var seenCand = Set<String>()
                     let buckets: [[CollectionItem]] = [
@@ -158,18 +189,14 @@ final class ReleaseRadarStore: ObservableObject {
                         let exactDate = matchedHint?.date ?? explicitDate
                         let effectiveYr = exactDate.map { Calendar.current.component(.year, from: $0) } ?? yr
 
-                        // Strict freshness window: max 30 days; never keep 2022/2023/2024 old drops
                         guard DiscographyHelper.isWithinFreshnessWindow(
                             date: exactDate,
                             year: effectiveYr,
-                            maxDays: 30,
+                            maxDays: 21,
                             now: now
                         ) else { continue }
 
-                        if exactDate == nil && !entry.isTopInShelf {
-                            // Avoid cluttering radar with undated secondary catalogue items
-                            continue
-                        }
+                        if exactDate == nil && !entry.isTopInShelf { continue }
 
                         var cleanType = matchedHint?.releaseType ?? DiscographyHelper.releaseTypeLabel(for: col)
                         if cleanType.isEmpty { cleanType = "Single" }
@@ -184,26 +211,13 @@ final class ReleaseRadarStore: ObservableObject {
                                     from: Calendar.current.startOfDay(for: d),
                                     to: Calendar.current.startOfDay(for: now)
                                 ).day ?? 99
-                                return days <= 7 ? .new : .none
+                                return (days >= 1 && days <= 7) ? .new : .none
                             }
-                            return DiscographyHelper.isRecentDrop(
-                                subtitle: col.subtitle,
-                                year: effectiveYr,
-                                isTopItem: entry.isTopInShelf,
-                                now: now
-                            )
+                            return .none
                         }()
 
-                        let sortEpoch: Int = {
-                            if let exactDate {
-                                return Int(exactDate.timeIntervalSince1970)
-                            }
-                            switch badge {
-                            case .today: return Int(now.timeIntervalSince1970) - 3600
-                            case .new: return Int(now.timeIntervalSince1970) - 10 * 86_400
-                            case .none: return Int(now.timeIntervalSince1970) - 25 * 86_400
-                            }
-                        }()
+                        let sortEpoch: Int = exactDate.map { Int($0.timeIntervalSince1970) }
+                            ?? (Int(now.timeIntervalSince1970) - 25 * 86_400)
 
                         out.append(ReleaseRadarItem(
                             id: col.id,
@@ -226,9 +240,59 @@ final class ReleaseRadarStore: ObservableObject {
             }
         }
 
-        // Cross-match YouTube Music's global FEmusic_new_releases feed with followed/top artists
+        // 2. Global FR editorial releases with verified release_date (Deezer editorial + Rap/Hip-Hop FR)
+        let editorialDrops = await editorialFRTask
+        let boundedEditorial = Array(editorialDrops.prefix(12))
+        await withTaskGroup(of: ReleaseRadarItem?.self) { group in
+            for drop in boundedEditorial {
+                group.addTask {
+                    guard !Task.isCancelled else { return nil }
+                    let q = "\(drop.title) \(drop.artist)"
+                    guard let res = try? await YouTube.searchAll(q) else { return nil }
+                    let needle = Self.normalizeTitle(drop.title)
+                    let matchedAlbum = res.albums.first { col in
+                        let t = Self.normalizeTitle(col.title)
+                        return !needle.isEmpty && (t == needle || t.contains(needle) || needle.contains(t))
+                    } ?? res.albums.first
+                    guard let col = matchedAlbum else { return nil }
+                    let yr = Calendar.current.component(.year, from: drop.releaseDate)
+                    let isToday = DiscographyHelper.isReleasedToday(date: drop.releaseDate, subtitle: "", now: now)
+                    let days = Calendar.current.dateComponents(
+                        [.day],
+                        from: Calendar.current.startOfDay(for: drop.releaseDate),
+                        to: Calendar.current.startOfDay(for: now)
+                    ).day ?? 99
+                    let badge: ReleaseBadge = isToday ? .today : (days <= 7 ? .new : .none)
+                    let enriched = CollectionItem(
+                        id: col.id,
+                        kind: col.kind,
+                        title: col.title.isEmpty ? drop.title : col.title,
+                        subtitle: col.subtitle,
+                        thumbnail: col.thumbnail.isEmpty ? drop.coverURL : col.thumbnail
+                    )
+                    return ReleaseRadarItem(
+                        id: enriched.id,
+                        collection: enriched,
+                        artistName: drop.artist,
+                        artistId: res.artists.first?.id ?? "",
+                        releaseYear: yr,
+                        releaseDate: drop.releaseDate,
+                        releaseType: drop.releaseType,
+                        badge: badge,
+                        sortScore: Int(drop.releaseDate.timeIntervalSince1970)
+                    )
+                }
+            }
+            for await maybeItem in group {
+                if let item = maybeItem {
+                    collected.append(item)
+                }
+            }
+        }
+
+        // 3. Cross-match global new releases feed (followed artists prioritized, others resolved only with date hint)
         let globalNewDrops = await globalNewReleasesTask
-        for col in globalNewDrops {
+        for col in globalNewDrops.prefix(24) {
             let subLower = col.subtitle.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
             let matchingTarget = targets.first { target in
                 let tNorm = target.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
@@ -251,14 +315,12 @@ final class ReleaseRadarStore: ObservableObject {
                             from: Calendar.current.startOfDay(for: d),
                             to: Calendar.current.startOfDay(for: now)
                         ).day ?? 99
-                        return (days >= 1 && days <= 6) ? .new : .none
+                        return (days >= 1 && days <= 7) ? .new : .none
                     }
                     return .none
                 }()
-                let sortEpoch: Int = {
-                    if let explicitDate { return Int(explicitDate.timeIntervalSince1970) }
-                    return Int(now.timeIntervalSince1970) - 20 * 86_400
-                }()
+                let sortEpoch: Int = explicitDate.map { Int($0.timeIntervalSince1970) }
+                    ?? (Int(now.timeIntervalSince1970) - 20 * 86_400)
                 let rawType = matchedHint?.releaseType ?? DiscographyHelper.releaseTypeLabel(for: col)
                 let cleanType = rawType.isEmpty ? "Single" : rawType
                 collected.append(ReleaseRadarItem(
@@ -276,10 +338,26 @@ final class ReleaseRadarStore: ObservableObject {
         }
 
         guard !Task.isCancelled else { return }
+
+        // Drop undated older albums once we have >= 3 real date-verified drops
+        let datedCount = collected.filter { $0.releaseDate != nil }.count
+        let filtered = datedCount >= 3 ? collected.filter { $0.releaseDate != nil } : collected
+
+        let targetIdSet = Set(targets.map(\.id))
         var seenColIds = Set<String>()
         var seenTitleArtist = Set<String>()
-        let sorted = collected
+        let sorted = filtered
             .sorted { lhs, rhs in
+                let lDay = lhs.releaseDate.map { Calendar.current.startOfDay(for: $0) } ?? .distantPast
+                let rDay = rhs.releaseDate.map { Calendar.current.startOfDay(for: $0) } ?? .distantPast
+                if lDay != rDay {
+                    return lDay > rDay
+                }
+                let lFollowed = targetIdSet.contains(lhs.artistId)
+                let rFollowed = targetIdSet.contains(rhs.artistId)
+                if lFollowed != rFollowed {
+                    return lFollowed
+                }
                 if lhs.sortScore != rhs.sortScore {
                     return lhs.sortScore > rhs.sortScore
                 }
@@ -287,13 +365,65 @@ final class ReleaseRadarStore: ObservableObject {
             }
             .filter { item in
                 guard seenColIds.insert(item.id).inserted else { return false }
-                let normKey = "\(Self.normalizeTitle(item.collection.title))|\(item.artistName.lowercased())"
+                let normKey = "\(Self.normalizeTitle(item.collection.title))|\(Self.normalizeTitle(item.artistName))"
                 return seenTitleArtist.insert(normKey).inserted
             }
 
         items = Array(sorted.prefix(24))
         lastUpdated = Date()
         saveDiskCache(items)
+    }
+
+    private nonisolated static func fetchEditorialFRReleases(now: Date) async -> [EditorialReleaseHint] {
+        let endpoints = [
+            "https://api.deezer.com/editorial/116/releases?limit=30", // Rap / Hip-Hop
+            "https://api.deezer.com/editorial/0/releases?limit=30",   // All FR releases
+        ]
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+
+        var out: [EditorialReleaseHint] = []
+        var seen = Set<String>()
+
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 4.0)
+            req.setValue("Zsound/1.0", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = root["data"] as? [[String: Any]]
+            else { continue }
+
+            for row in rows {
+                guard let title = row["title"] as? String, !title.isEmpty,
+                      let dateStr = row["release_date"] as? String,
+                      let parsedDate = fmt.date(from: dateStr)
+                else { continue }
+                let artistDict = row["artist"] as? [String: Any]
+                let artistName = (artistDict?["name"] as? String) ?? ""
+                guard !artistName.isEmpty else { continue }
+                let days = cal.dateComponents([.day], from: cal.startOfDay(for: parsedDate), to: todayStart).day ?? 99
+                guard days >= -1 && days <= 14 else { continue }
+                let key = "\(normalizeTitle(title))|\(normalizeTitle(artistName))"
+                guard seen.insert(key).inserted else { continue }
+                let rawType = (row["record_type"] as? String ?? "single").lowercased()
+                let label = rawType == "album" ? "Album" : (rawType == "ep" ? "EP" : "Single")
+                let cover = (row["cover_xl"] as? String) ?? (row["cover_big"] as? String) ?? ""
+                out.append(EditorialReleaseHint(
+                    title: title,
+                    artist: artistName,
+                    releaseDate: parsedDate,
+                    releaseType: label,
+                    coverURL: cover
+                ))
+            }
+        }
+
+        return out.sorted { $0.releaseDate > $1.releaseDate }
     }
 
     private nonisolated static func normalizeTitle(_ raw: String) -> String {

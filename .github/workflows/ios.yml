@@ -43,7 +43,7 @@ jobs:
           fi
 
       - name: Check parsers & audio logic
-        run: swiftc ios/Models.swift ios/AudioDSP.swift ios/ZSAlgorithm.swift ios/YouTube.swift ios/Lyrics.swift ios/PlaylistTransfer.swift ios/check/main.swift -o parser-check && ./parser-check
+        run: swiftc ios/Models.swift ios/AudioDSP.swift ios/ZSAlgorithm.swift ios/AudioExtractor.swift ios/YouTube.swift ios/Lyrics.swift ios/PlaylistTransfer.swift ios/check/main.swift -o parser-check && ./parser-check
 
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null || brew install xcodegen

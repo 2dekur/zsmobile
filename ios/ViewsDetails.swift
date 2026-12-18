@@ -1016,6 +1016,29 @@ struct LocalCollectionView: View {
                         Text("\(pluralFR(tracks.count, "titre")) · \(formatStorageBytes(offline.totalBytes))")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundColor(p.accentLight)
+                        if !library.pendingRedownloadTracks.isEmpty {
+                            Button {
+                                Haptics.light()
+                                let pending = library.pendingRedownloadTracks
+                                offline.downloadBatch(pending, quality: library.downloadQuality) { msg in
+                                    player.showToast(msg)
+                                }
+                                library.clearPendingRedownloads()
+                            } label: {
+                                Label(
+                                    "Retélécharger mes \(pluralFR(library.pendingRedownloadTracks.count, "titre")) hors-ligne",
+                                    systemImage: "arrow.down.circle.fill"
+                                )
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 16)
+                                .frame(height: 38)
+                                .background(p.accent)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(PressScaleStyle())
+                            .padding(.top, 6)
+                        }
                     } else if !tracks.isEmpty {
                         Text("\(pluralFR(tracks.count, "titre")) · \(formatTotalDuration(tracks))")
                             .font(.system(size: 13))

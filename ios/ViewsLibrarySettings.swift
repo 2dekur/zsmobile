@@ -1,6 +1,7 @@
 // Zsound iOS: LibraryView & Spotify-grade SettingsView (Theme Zsound Bleu / Noir pur OLED, Audio Quality, Sleep Timer, Cache, Version).
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private enum LibraryFilter: String, CaseIterable, Identifiable {
     case all = "Tout"
@@ -101,9 +102,9 @@ struct LibraryView: View {
                                                     .fill(Color.white)
                                                     .matchedGeometryEffect(id: "libraryFilterPill", in: libAnimNS)
                                             } else {
-                                                Capsule()
-                                                    .fill(Color(hex: "141418"))
-                                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
+                                                Capsule(style: .continuous)
+                                                    .fill(Color.clear)
+                                                    .zsDarkLiquidGlass(isCapsule: true, tint: Color(hex: "121215"), borderOpacity: 0.12)
                                             }
                                         }
                                     )
@@ -332,6 +333,7 @@ struct SettingsView: View {
     @State private var confirmRestoreBackup = false
     @State private var confirmDeleteAllOffline = false
     @State private var exportShareItem: ShareURLItem? = nil
+    @State private var showBackupImporter = false
 #if !TESTFLIGHT
     @State private var updateStatus: String = "Vérification…"
     @State private var latestRemoteVersion: String? = nil
@@ -935,6 +937,113 @@ struct SettingsView: View {
 
                         Divider().background(p.edge)
 
+                        // Cloud / Keychain automatic sync status
+                        HStack(spacing: 10) {
+                            Image(systemName: "icloud.and.arrow.up")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(p.accentLight)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Sauvegarde automatique (Keychain / iCloud)")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(p.textPrimary)
+                                if let dt = library.lastCloudBackupAt {
+                                    Text("Dernière sync : \(dt.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(p.accentLight)
+                                } else {
+                                    Text("Active · survit à la réinstallation (hors fichiers audio)")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(p.textMuted)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        if !library.pendingRedownloadTracks.isEmpty {
+                            Divider().background(p.edge)
+                            Button {
+                                Haptics.light()
+                                let pending = library.pendingRedownloadTracks
+                                offline.downloadBatch(pending, quality: library.downloadQuality) { msg in
+                                    player.showToast(msg)
+                                }
+                                library.clearPendingRedownloads()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Retélécharger mes \(pluralFR(library.pendingRedownloadTracks.count, "titre")) hors-ligne")
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundColor(p.accentLight)
+                                        Text("Restaurés depuis ta dernière sauvegarde")
+                                            .font(.system(size: 12))
+                                            .foregroundColor(p.textMuted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .foregroundColor(p.accentLight)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                        }
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            do {
+                                let url = try CloudBackupStore.exportBackupFile(library.buildPortableBackup(manifestOverride: offline.tracks))
+                                Haptics.success()
+                                exportShareItem = ShareURLItem(url: url)
+                            } catch {
+                                player.showToast("Erreur lors de l'export .zsound")
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Exporter une sauvegarde (.zsound)")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Likes, playlists, EQ, réglages & liste hors-ligne (iOS ↔ Android)")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "externaldrive.badge.plus")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
+                        Button {
+                            showBackupImporter = true
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Importer une sauvegarde (.zsound / .json)")
+                                        .font(.system(size: 15.5, weight: .medium))
+                                        .foregroundColor(p.textPrimary)
+                                    Text("Restaure depuis un fichier exporté (iOS ou Android)")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                }
+                                Spacer()
+                                Image(systemName: "externaldrive.badge.checkmark")
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+
+                        Divider().background(p.edge)
+
                         Button {
                             if let json = library.exportBackupJSON() {
                                 UIPasteboard.general.string = json
@@ -1132,6 +1241,30 @@ struct SettingsView: View {
         }
         .sheet(item: $exportShareItem) { item in
             ShareFileSheet(url: item.url)
+        }
+        .fileImporter(
+            isPresented: $showBackupImporter,
+            allowedContentTypes: [.json, .data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url),
+                      let res = library.importPortableBackup(data, existingOfflineIds: Set(offline.entries.map(\.id)))
+                else {
+                    player.showToast("Fichier de sauvegarde invalide")
+                    return
+                }
+                player.syncDSP()
+                Haptics.success()
+                let extra = res.pendingDownloads > 0 ? " · \(res.pendingDownloads) à retélécharger" : ""
+                player.showToast("Données restaurées (+\(res.likes) likes, +\(res.playlists) playlists\(extra))")
+            case .failure:
+                player.showToast("Import annulé")
+            }
         }
     }
 

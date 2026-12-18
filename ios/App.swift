@@ -8,30 +8,54 @@ struct RootView: View {
     @EnvironmentObject private var nav: NavigationCoordinator
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            TabStacksHost()
-            FloatingDockOverlay()
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if library.offlineMode {
-                OfflineModeTopBanner(
-                    count: offline.entries.count,
-                    onOpenDownloads: {
-                        nav.tab = .library
-                        nav.libraryPath = NavigationPath()
-                        nav.libraryPath.append(NavigationRoute.downloads)
-                    },
-                    onDisable: {
-                        Haptics.light()
-                        library.offlineMode = false
-                    }
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                TabStacksHost()
+                TopStatusBarScrim(topInset: max(geo.safeAreaInsets.top, 44), bgColor: theme.palette.bg)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                FloatingDockOverlay()
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if library.offlineMode {
+                    OfflineModeTopBanner(
+                        count: offline.entries.count,
+                        onOpenDownloads: {
+                            nav.tab = .library
+                            nav.libraryPath = NavigationPath()
+                            nav.libraryPath.append(NavigationRoute.downloads)
+                        },
+                        onDisable: {
+                            Haptics.light()
+                            library.offlineMode = false
+                        }
+                    )
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.30, dampingFraction: 0.85), value: library.offlineMode)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .modifier(ModalHostsModifier())
         }
-        .animation(.spring(response: 0.30, dampingFraction: 0.85), value: library.offlineMode)
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-        .modifier(ModalHostsModifier())
+    }
+}
+
+private struct TopStatusBarScrim: View {
+    let topInset: CGFloat
+    let bgColor: Color
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: bgColor, location: 0.0),
+                .init(color: bgColor.opacity(0.95), location: 0.62),
+                .init(color: bgColor.opacity(0.0), location: 1.0),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: topInset + 14)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
     }
 }
 
@@ -267,6 +291,7 @@ struct ZsoundApp: App {
         let tm = ThemeManager()
         let lib = LibraryStore()
         let off = OfflineStore()
+        lib.attachManifestProvider { [weak off] in off?.tracks ?? [] }
         let rad = ReleaseRadarStore()
         let eng = PlayerEngine(library: lib, offline: off)
         let coord = NavigationCoordinator()
@@ -290,6 +315,20 @@ struct ZsoundApp: App {
                 .environmentObject(nav)
                 .tint(theme.palette.accentLight)
                 .preferredColorScheme(.dark)
+                .onAppear {
+                    if library.restoredToastPending {
+                        library.restoredToastPending = false
+                        if let raw = UserDefaults.standard.string(forKey: "zs.theme"),
+                           let t = AppTheme(rawValue: raw) {
+                            theme.theme = t
+                        }
+                        player.syncDSP()
+                        player.showToast("Données restaurées")
+                    }
+                }
+                .onChange(of: offline.entries.count) { _ in
+                    library.syncDownloadedManifest(offline.tracks)
+                }
         }
     }
 }

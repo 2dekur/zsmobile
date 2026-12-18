@@ -500,6 +500,7 @@ final class PlayerEngine: ObservableObject {
                 let item = AVPlayerItem(asset: asset)
                 item.preferredForwardBufferDuration = 6.0
                 item.audioTimePitchAlgorithm = .timeDomain
+                syncDSP()
                 Task { [weak self] in
                     await self?.dsp.attach(to: item, asset: asset)
                 }
@@ -517,6 +518,12 @@ final class PlayerEngine: ObservableObject {
                         if status == .readyToPlay {
                             self.isLoading = false
                             self.isBuffering = false
+                            if let item, item.audioMix == nil {
+                                self.syncDSP()
+                                Task { [weak self] in
+                                    await self?.dsp.attach(to: item, asset: asset)
+                                }
+                            }
                             if resumeAt > 1 {
                                 self.seek(to: resumeAt)
                             }
@@ -598,11 +605,12 @@ final class PlayerEngine: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
             refreshAudioOutputRoute()
             guard !Task.isCancelled, current?.id == track.id else { return }
-            let ua = format.userAgent.isEmpty ? YouTube.producerUserAgent : format.userAgent
+            let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
             let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 6.0
             item.audioTimePitchAlgorithm = .timeDomain
+            syncDSP()
             if !format.isHLS {
                 Task { [weak self] in
                     await self?.dsp.attach(to: item, asset: asset)
@@ -624,6 +632,12 @@ final class PlayerEngine: ObservableObject {
                     if status == .readyToPlay {
                         self.isLoading = false
                         self.isBuffering = false
+                        if !format.isHLS, let item, item.audioMix == nil {
+                            self.syncDSP()
+                            Task { [weak self] in
+                                await self?.dsp.attach(to: item, asset: asset)
+                            }
+                        }
                         if resumeAt > 1 {
                             self.seek(to: resumeAt)
                         }
@@ -651,6 +665,7 @@ final class PlayerEngine: ObservableObject {
                     } else if status == .failed {
                         if !isRetry {
                             self.streamCache.removeValue(forKey: track.id)
+                            Task { await ZsoundAudioExtractor.shared.evict(videoId: track.id) }
                             self.loadTask?.cancel()
                             self.loadTask = Task { [weak self] in
                                 await self?.loadAndPlay(track: track, resumeAt: resumeAt, isRetry: true)
@@ -973,6 +988,7 @@ final class PlayerEngine: ObservableObject {
 
     func clearStreamCache() {
         streamCache.removeAll()
+        Task { await ZsoundAudioExtractor.shared.clearCache() }
     }
 
     func showToast(_ msg: String) {
@@ -1188,6 +1204,7 @@ final class PlayerEngine: ObservableObject {
                     let item = AVPlayerItem(asset: asset)
                     item.preferredForwardBufferDuration = 8.0
                     item.audioTimePitchAlgorithm = .timeDomain
+                    self.syncDSP()
                     Task { [weak self] in
                         await self?.dsp.attach(to: item, asset: asset)
                     }
@@ -1247,11 +1264,12 @@ final class PlayerEngine: ObservableObject {
                     isConstrained: self.isConstrained
                 ) else { return }
 
-                let ua = format.userAgent.isEmpty ? YouTube.producerUserAgent : format.userAgent
+                let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
                 let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
                 let item = AVPlayerItem(asset: asset)
                 item.preferredForwardBufferDuration = 8.0
                 item.audioTimePitchAlgorithm = .timeDomain
+                self.syncDSP()
                 if !format.isHLS {
                     Task { [weak self] in
                         await self?.dsp.attach(to: item, asset: asset)
@@ -1286,6 +1304,7 @@ final class PlayerEngine: ObservableObject {
                             }
                         } else if status == .failed {
                             self.streamCache.removeValue(forKey: nextTrack.id)
+                            Task { await ZsoundAudioExtractor.shared.evict(videoId: nextTrack.id) }
                             self.standbyIndex = nil
                             self.standbyTrack = nil
                             self.standbyStatusWatch = nil
@@ -1471,32 +1490,20 @@ final class PlayerEngine: ObservableObject {
         if let hit = streamCache[track.id], hit.expiresAt > Date() {
             return hit
         }
-        var targetId = track.id
-        if AudioVersionFilter.isExplicitClip(track),
-           let upgraded = await YouTube.findStudioVersion(for: track) {
-            targetId = upgraded.id
-        }
-        let res = try await resolveCached(videoId: targetId)
-        if targetId != track.id {
-            streamCache[track.id] = res
+        let result = try await ZsoundAudioExtractor.shared.resolve(track: track)
+        if result.upgraded {
             upgradedStudioIds.insert(track.id)
         }
-        return res
+        if streamCache.count > 180 { streamCache.removeAll(keepingCapacity: true) }
+        streamCache[track.id] = result.stream
+        return result.stream
     }
 
     private func resolveCached(videoId: String) async throws -> ResolvedStream {
         if let hit = streamCache[videoId], hit.expiresAt > Date() {
             return hit
         }
-        if let running = inflightResolves[videoId] {
-            return try await running.value
-        }
-        let task = Task<ResolvedStream, Error> {
-            try await YouTube.resolveAudio(videoId)
-        }
-        inflightResolves[videoId] = task
-        defer { inflightResolves.removeValue(forKey: videoId) }
-        let res = try await task.value
+        let res = try await ZsoundAudioExtractor.shared.resolve(videoId: videoId)
         if streamCache.count > 180 { streamCache.removeAll(keepingCapacity: true) }
         streamCache[videoId] = res
         return res

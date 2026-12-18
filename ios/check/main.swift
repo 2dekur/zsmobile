@@ -624,4 +624,43 @@ precondition(flacMeta.honestBadgeText == "FLAC · 24-bit / 48 kHz", "honestBadge
 let aacMeta = StreamMeta(requestedQuality: .zs, effectiveQuality: .zs, codec: "AAC", kbps: 256, sampleRate: 48000, itag: 141, loudnessDb: nil, networkLabel: "Wi-Fi")
 precondition(aacMeta.honestBadgeText == "AAC 256 kbps · 48 kHz", "honestBadgeText AAC failed: \(aacMeta.honestBadgeText)")
 
+// 18. Liquid Glass v0.0.10.5: AudioExtractor bestaudio, strict deduplication & Friday week key
+let dupClip = Track(id: "d-clip", title: "Vampire (Clip officiel)", artist: "Favé", seconds: 181, thumbnail: "https://i.ytimg.com/vi/d-clip/hqdefault.jpg", isMusicVideo: true)
+let dupViz = Track(id: "d-viz", title: "Vampire (Visualizer)", artist: "Favé", seconds: 182, thumbnail: "https://i.ytimg.com/vi/d-viz/hqdefault.jpg", isMusicVideo: false)
+let dupLyrics = Track(id: "d-lyr", title: "Vampire (Lyrics)", artist: "Favé", seconds: 180, thumbnail: "https://i.ytimg.com/vi/d-lyr/hqdefault.jpg", isMusicVideo: false)
+let dupOfficial = Track(id: "d-off", title: "Vampire", artist: "Favé", album: "Vampire - Single", seconds: 181, thumbnail: "https://lh3.googleusercontent.com/cover=w544-h544", isMusicVideo: false)
+let dedupedVamp = AudioVersionFilter.deduplicateTracks([dupClip, dupViz, dupLyrics, dupOfficial], preserveOrder: true)
+precondition(dedupedVamp.count == 1 && dedupedVamp[0].id == "d-off" && dedupedVamp[0].title == "Vampire", "Strict dedup failed: \(dedupedVamp)")
+
+let dupAltDur = Track(id: "d-live", title: "Vampire", artist: "Favé", album: "Vampire Live", seconds: 215, thumbnail: "https://lh3.googleusercontent.com/cover2=w544-h544", isMusicVideo: false)
+let dedupedKeepDiff = AudioVersionFilter.deduplicateTracks([dupOfficial, dupAltDur], preserveOrder: true)
+precondition(dedupedKeepDiff.count == 2, "Tracks differing by > 3s must be preserved separately")
+
+let cleanedLyricsTitle = AudioVersionFilter.cleanTitle("Fin Décembre (Lyrics)")
+precondition(cleanedLyricsTitle == "Fin Décembre", "cleanTitle failed on (Lyrics): \(cleanedLyricsTitle)")
+precondition(AudioVersionFilter.isOfficialSquareThumb("https://lh3.googleusercontent.com/abc=w544-h544"), "isOfficialSquareThumb failed")
+precondition(AudioVersionFilter.isVideoThumb("https://i.ytimg.com/vi/abc/hqdefault.jpg"), "isVideoThumb failed")
+
+let extractorStream = ResolvedStream(
+    formats: [
+        AudioFormat(itag: 234, url: URL(string: "https://example.com/hls")!, codec: "AAC HLS", kbps: 128, sampleRate: 44100, contentLength: 0, isHLS: true),
+        AudioFormat(itag: 140, url: URL(string: "https://example.com/140")!, codec: "AAC", kbps: 128, sampleRate: 44100, contentLength: 2000, isHLS: false),
+        AudioFormat(itag: 774, url: URL(string: "https://example.com/774")!, codec: "Opus", kbps: 256, sampleRate: 48000, contentLength: 4000, isHLS: false),
+    ],
+    loudnessDb: -2.0,
+    expiresAt: Date().addingTimeInterval(3600)
+)
+let pickedBestAudio = ZsoundAudioExtractor.pickFormat(from: extractorStream, quality: .zs, isCellular: false, isConstrained: false)
+precondition(pickedBestAudio?.0.itag == 774 && pickedBestAudio?.0.kbps == 256 && pickedBestAudio?.0.codec == "Opus", "ZsoundAudioExtractor.pickFormat must select bestaudio native without transcoding")
+
+let testFmt = DateFormatter()
+testFmt.locale = Locale(identifier: "en_US_POSIX")
+testFmt.dateFormat = "yyyy-MM-dd"
+let friDec18 = testFmt.date(from: "2026-12-18")!
+let satDec19 = testFmt.date(from: "2026-12-19")!
+let thuDec17 = testFmt.date(from: "2026-12-17")!
+precondition(DiscographyHelper.fridayWeekKey(for: friDec18) == "2026-12-18", "fridayWeekKey Fri failed")
+precondition(DiscographyHelper.fridayWeekKey(for: satDec19) == "2026-12-18", "fridayWeekKey Sat failed")
+precondition(DiscographyHelper.fridayWeekKey(for: thuDec17) == "2026-12-11", "fridayWeekKey Thu failed")
+
 print("all iOS core checks ok")

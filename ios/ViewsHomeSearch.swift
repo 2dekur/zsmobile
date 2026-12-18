@@ -87,7 +87,7 @@ struct HomeView: View {
                     .accessibilityLabel("ZS Wrapped")
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
+                .padding(.top, 14)
 
                 // First-run welcome card
                 if !library.offlineMode && library.likes.isEmpty && library.recents.isEmpty {
@@ -439,9 +439,8 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 54)
-            .background(p.cardFill)
+            .zsDarkLiquidGlass(cornerRadius: 9, tint: p.isOLED ? Color(hex: "121215") : p.surface, borderOpacity: 0.12)
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(p.edge, lineWidth: 0.7))
         }
         .buttonStyle(PressScaleStyle(scale: 0.97))
     }
@@ -538,20 +537,10 @@ struct HomeView: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                     ZStack(alignment: .bottomLeading) {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: p.isOLED
-                                        ? [Color(hex: "18181D"), Color(hex: "0E0E11")]
-                                        : colors,
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(p.isOLED ? 0.06 : 0.0), lineWidth: 1)
-                            )
+                        if !p.isOLED {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        }
                         VStack(alignment: .leading) {
                             HStack {
                                 ZLogoGlyph()
@@ -572,6 +561,7 @@ struct HomeView: View {
                         .padding(11)
                     }
                 .frame(width: 148, height: 148)
+                .modifier(ConditionalDarkGlass(enabled: p.isOLED, cornerRadius: 12))
                 .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
 
                 Text(subtitle)
@@ -628,6 +618,19 @@ struct HomeView: View {
 }
 
 // MARK: - Search View (Liquid Glass Search Bar + Spotify-style Tilted Genre Tiles)
+
+private struct ConditionalDarkGlass: ViewModifier {
+    let enabled: Bool
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.zsDarkLiquidGlass(cornerRadius: cornerRadius, tint: Color(hex: "121215"), borderOpacity: 0.12)
+        } else {
+            content
+        }
+    }
+}
 
 private enum SearchFilter: String, CaseIterable, Identifiable {
     case all = "Tout"
@@ -692,7 +695,7 @@ struct SearchView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
+                .padding(.top, 14)
                 .padding(.bottom, 6)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }

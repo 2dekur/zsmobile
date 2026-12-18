@@ -37,7 +37,7 @@ struct ReleaseRadarSection: View {
                                     .clipShape(Capsule())
                             }
                         }
-                        Text("Singles, albums et feats de tes artistes suivis")
+                        Text("Nouveautés du vendredi et artistes suivis")
                             .font(.system(size: 12.5))
                             .foregroundColor(p.textMuted)
                     }

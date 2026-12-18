@@ -295,7 +295,105 @@ extension View {
     }
 }
 
-/// Sober OLED category artwork tile used across Library, Downloads and smart playlists.
+/// Dark Liquid Glass modifier tinted `#121215` with thin specular reflection (0.08 -> 0.02) and 0.5pt border (`white 0.12`).
+struct ZSDarkGlassModifier: ViewModifier {
+    var cornerRadius: CGFloat = 12
+    var isCapsule: Bool = false
+    var tint: Color = Color(hex: "121215")
+    var borderOpacity: Double = 0.12
+
+    func body(content: Content) -> some View {
+        let specular = LinearGradient(
+            colors: [
+                Color.white.opacity(0.08),
+                Color.white.opacity(0.02),
+                .clear,
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            if isCapsule {
+                content
+                    .background(Capsule(style: .continuous).fill(tint.opacity(0.72)))
+                    .glassEffect(.regular.tint(tint.opacity(0.55)), in: Capsule(style: .continuous))
+                    .overlay(specular.clipShape(Capsule(style: .continuous)).allowsHitTesting(false))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
+                            .allowsHitTesting(false)
+                    )
+            } else {
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                content
+                    .background(shape.fill(tint.opacity(0.72)))
+                    .glassEffect(.regular.tint(tint.opacity(0.55)), in: shape)
+                    .overlay(specular.clipShape(shape).allowsHitTesting(false))
+                    .overlay(
+                        shape.strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
+                            .allowsHitTesting(false)
+                    )
+            }
+        } else {
+            fallbackGlass(content: content, specular: specular)
+        }
+        #else
+        fallbackGlass(content: content, specular: specular)
+        #endif
+    }
+
+    @ViewBuilder
+    private func fallbackGlass(content: Content, specular: LinearGradient) -> some View {
+        if isCapsule {
+            content
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule(style: .continuous).fill(tint.opacity(0.78)))
+                        .overlay(specular.clipShape(Capsule(style: .continuous)))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                )
+        } else {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            content
+                .background(
+                    shape
+                        .fill(.ultraThinMaterial)
+                        .overlay(shape.fill(tint.opacity(0.78)))
+                        .overlay(specular.clipShape(shape))
+                )
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                )
+        }
+    }
+}
+
+extension View {
+    func zsDarkLiquidGlass(
+        cornerRadius: CGFloat = 12,
+        isCapsule: Bool = false,
+        tint: Color = Color(hex: "121215"),
+        borderOpacity: Double = 0.12
+    ) -> some View {
+        modifier(
+            ZSDarkGlassModifier(
+                cornerRadius: cornerRadius,
+                isCapsule: isCapsule,
+                tint: tint,
+                borderOpacity: borderOpacity
+            )
+        )
+    }
+}
+
+/// Sober OLED Liquid Glass category artwork tile used across Library, Downloads and smart playlists.
 struct ZSCategoryTile: View {
     let icon: String
     var accentTint: Color = .white
@@ -304,21 +402,13 @@ struct ZSCategoryTile: View {
     var iconSize: CGFloat = 21
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            shape.fill(
-                LinearGradient(
-                    colors: [Color(hex: "18181D"), Color(hex: "0E0E11")],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
             Image(systemName: icon)
                 .font(.system(size: iconSize, weight: .medium))
                 .foregroundColor(accentTint)
         }
         .frame(width: size, height: size)
+        .zsDarkLiquidGlass(cornerRadius: cornerRadius, tint: Color(hex: "121215"), borderOpacity: 0.12)
     }
 }
 

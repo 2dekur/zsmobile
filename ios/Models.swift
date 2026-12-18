@@ -248,14 +248,25 @@ enum AudioVersionFilter {
     private static let clipPatterns: [String] = [
         "clip officiel", "official music video", "official video", "vidéo officielle", "video officiel",
         "videoclip", "music video", "(clip)", "[clip]", "| clip", " - clip", "(mv)", "[mv]", " m/v",
-        "lyric video", "lyrics video", "visualizer", "colors show", "live at", "en concert",
+        "lyric video", "lyrics video", "visualizer", "visualiser", "colors show", "live at", "en concert",
         "live session", "concert complet"
     ]
 
     private static let stripRegex = try? NSRegularExpression(
-        pattern: "(?:\\(|\\[|\\||-)\\s*(?:clip(?:\\s+officiel)?|official\\s+(?:music\\s+)?video|vid[eé]o\\s+officielle?|videoclip|music\\s+video|m/?v|lyric(?:s)?\\s+video|visualizer)(?:\\s*(?:\\)|\\]))?",
+        pattern: "(?:\\(|\\[|\\||-)\\s*(?:clip(?:\\s+officiel)?|official\\s+(?:music\\s+)?video|official\\s+audio|audio\\s+officiel|vid[eé]o\\s+officielle?|videoclip|music\\s+video|m/?v|lyric(?:s)?(?:\\s+video)?|paroles|visualizer|visualiser)(?:\\s*(?:\\)|\\]))?",
         options: [.caseInsensitive]
     )
+
+    static func isOfficialSquareThumb(_ url: String) -> Bool {
+        let low = url.lowercased()
+        return low.contains("lh3.googleusercontent.com")
+            || low.contains("yt3.googleusercontent.com")
+            || low.contains("yt3.ggpht.com")
+    }
+
+    static func isVideoThumb(_ url: String) -> Bool {
+        url.lowercased().contains("i.ytimg.com")
+    }
 
     static func queryWantsVideo(_ query: String?) -> Bool {
         guard let q = query?.lowercased(), !q.isEmpty else { return false }
@@ -271,7 +282,7 @@ enum AudioVersionFilter {
                 return true
             }
         }
-        if !hasAudioTag && (low.hasSuffix(" clip") || low.hasSuffix(" (video)") || low.hasSuffix(" [video]")) {
+        if !hasAudioTag && (low.hasSuffix(" clip") || low.hasSuffix(" (video)") || low.hasSuffix(" [video]") || low.hasSuffix(" (visualizer)")) {
             return true
         }
         return false
@@ -306,19 +317,38 @@ enum AudioVersionFilter {
     }
 
     static func isExplicitClip(_ track: Track) -> Bool {
-        track.isMusicVideo || isClipTitle(track.title)
+        if track.isMusicVideo || isClipTitle(track.title) {
+            return true
+        }
+        return isVideoThumb(track.thumbnail) && !isOfficialSquareThumb(track.thumbnail) && track.album.isEmpty
+    }
+
+    static func cleanedTrack(_ track: Track) -> Track {
+        let cleaned = cleanTitle(track.title)
+        guard !cleaned.isEmpty, cleaned != track.title else { return track }
+        return Track(
+            id: track.id,
+            title: cleaned,
+            artist: track.artist,
+            artistId: track.artistId,
+            artists: track.artists,
+            album: track.album,
+            albumId: track.albumId,
+            seconds: track.seconds,
+            thumbnail: track.thumbnail,
+            isMusicVideo: track.isMusicVideo
+        )
     }
 
     static func studioScore(track: Track, query: String? = nil) -> Int {
-        var score = isExplicitClip(track) ? -180 : 120
+        var score = isExplicitClip(track) ? -220 : 140
         if !(track.albumId ?? "").isEmpty || !track.album.isEmpty {
-            score += 35
+            score += 40
         }
-        let thumbLow = track.thumbnail.lowercased()
-        if thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com") {
-            score += 25
-        } else if thumbLow.contains("i.ytimg.com") {
-            score -= 20
+        if isOfficialSquareThumb(track.thumbnail) {
+            score += 35
+        } else if isVideoThumb(track.thumbnail) {
+            score -= 40
         }
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let qNorm = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
@@ -357,41 +387,71 @@ enum AudioVersionFilter {
         return joined
     }
 
-    static func filterAndRankStudio(_ tracks: [Track], query: String? = nil) -> [Track] {
+    /// Strict deduplication by `(cleanTitle, primaryArtist, duration ± 3s)` keeping only the official studio audio & HD square cover.
+    static func deduplicateTracks(_ tracks: [Track], query: String? = nil, preserveOrder: Bool = false) -> [Track] {
+        struct Entry {
+            var track: Track
+            var score: Int
+            var order: Int
+        }
+
         var seenIds = Set<String>()
-        var bestByBaseKey: [String: (track: Track, score: Int, order: Int)] = [:]
+        var bucketsByKey: [String: [Entry]] = [:]
         var orderedKeys: [String] = []
 
         for (idx, tr) in tracks.enumerated() {
             guard seenIds.insert(tr.id).inserted else { continue }
             let baseKey = normalizedBaseKey(title: tr.title, artist: tr.artist)
             let score = studioScore(track: tr, query: query)
-            if let existing = bestByBaseKey[baseKey] {
-                if score > existing.score {
-                    bestByBaseKey[baseKey] = (tr, score, existing.order)
+            let clean = cleanedTrack(tr)
+
+            if var list = bucketsByKey[baseKey] {
+                if let matchIdx = list.firstIndex(where: { existing in
+                    existing.track.seconds == 0 || clean.seconds == 0 || abs(existing.track.seconds - clean.seconds) <= 3
+                }) {
+                    if score > list[matchIdx].score {
+                        list[matchIdx] = Entry(track: clean, score: score, order: list[matchIdx].order)
+                        bucketsByKey[baseKey] = list
+                    }
+                } else {
+                    list.append(Entry(track: clean, score: score, order: idx))
+                    bucketsByKey[baseKey] = list
                 }
             } else {
                 orderedKeys.append(baseKey)
-                bestByBaseKey[baseKey] = (tr, score, idx)
+                bucketsByKey[baseKey] = [Entry(track: clean, score: score, order: idx)]
             }
         }
 
-        let deduped = orderedKeys
-            .compactMap { bestByBaseKey[$0] }
-            .sorted { lhs, rhs in
+        var entries: [Entry] = []
+        for k in orderedKeys {
+            if let list = bucketsByKey[k] {
+                entries.append(contentsOf: list)
+            }
+        }
+
+        if preserveOrder {
+            entries.sort { $0.order < $1.order }
+        } else {
+            entries.sort { lhs, rhs in
                 let lClip = isExplicitClip(lhs.track)
                 let rClip = isExplicitClip(rhs.track)
                 if lClip != rClip { return !lClip }
                 if abs(lhs.score - rhs.score) >= 20 { return lhs.score > rhs.score }
                 return lhs.order < rhs.order
             }
-            .map(\.track)
+        }
 
+        let deduped = entries.map(\.track)
         if queryWantsVideo(query) {
             return deduped
         }
         let cleanStudio = deduped.filter { !isExplicitClip($0) }
-        return cleanStudio.count >= 2 ? cleanStudio : deduped
+        return cleanStudio.isEmpty ? deduped : cleanStudio
+    }
+
+    static func filterAndRankStudio(_ tracks: [Track], query: String? = nil) -> [Track] {
+        deduplicateTracks(tracks, query: query, preserveOrder: false)
     }
 }
 
@@ -816,6 +876,15 @@ enum DiscographyHelper {
         return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
     }
 
+    /// Returns the `YYYY-MM-DD` local key for the most recent Friday `<= date` (used for Friday Release Radar invalidation).
+    static func fridayWeekKey(for date: Date, calendar: Calendar = .current) -> String {
+        let start = calendar.startOfDay(for: date)
+        let weekday = calendar.component(.weekday, from: start) // 1 = Sun ... 6 = Fri ... 7 = Sat
+        let daysSinceFriday = (weekday + 1) % 7
+        let friday = calendar.date(byAdding: .day, value: -daysSinceFriday, to: start) ?? start
+        return localDayKey(for: friday, calendar: calendar)
+    }
+
     static func isReleasedToday(date: Date?, subtitle: String, now: Date = Date()) -> Bool {
         if let date {
             return localDayKey(for: date) == localDayKey(for: now)
@@ -1044,7 +1113,7 @@ enum AudioQuality: String, CaseIterable, Codable, Identifiable, Sendable {
         case .auto: return "~22–70 Mo/h · S'adapte au réseau (Wi-Fi / 4G-5G)"
         case .low: return "~22 Mo/h · AAC ~48 kbps (données réduites)"
         case .normal: return "~58 Mo/h · AAC 128 kbps (équilibré)"
-        case .zs: return "~60–350 Mo/h · Lossless ou débit max natif · Signal direct pur"
+        case .zs: return "~60–350 Mo/h · Meilleur flux natif (bestaudio, sans ré-encodage)"
         }
     }
 }

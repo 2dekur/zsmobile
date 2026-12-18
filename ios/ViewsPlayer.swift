@@ -536,7 +536,7 @@ struct FullPlayerView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 12)
 
-                        // Bottom Action Bar: Lyrics, Equalizer, AirPlay, Sleep Timer, Queue
+                        // Bottom Action Bar: Lyrics, Dynamic Audio Output, Sleep Timer, Queue (EQ is managed automatically in Settings)
                         HStack {
                             Button {
                                 Haptics.light()
@@ -552,21 +552,6 @@ struct FullPlayerView: View {
                                     .background(showLyrics ? p.cardFillStrong : Color.clear)
                                     .clipShape(Circle())
                             }
-
-                            Spacer()
-
-                            Button {
-                                Haptics.light()
-                                nav.activeSheet = .equalizer
-                            } label: {
-                                Image(systemName: "slider.vertical.3")
-                                    .font(.system(size: 19, weight: .semibold))
-                                    .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
-                                    .frame(width: 44, height: 44)
-                                    .background(library.eqEnabled ? p.cardFillStrong : Color.clear)
-                                    .clipShape(Circle())
-                            }
-                            .accessibilityLabel("Égaliseur")
 
                             Spacer()
 
@@ -1165,16 +1150,13 @@ private struct DynamicAudioOutputButton: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 11)
-            .frame(height: 34)
-            .frame(maxWidth: 168)
-            .background(device.isExternal ? palette.accent.opacity(0.14) : Color(hex: "121215"))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().strokeBorder(
-                    device.isExternal ? palette.accentLight.opacity(0.35) : Color.white.opacity(0.07),
-                    lineWidth: 0.8
-                )
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .frame(maxWidth: 184)
+            .zsDarkLiquidGlass(
+                isCapsule: true,
+                tint: device.isExternal ? palette.accent.opacity(0.28) : Color(hex: "121215"),
+                borderOpacity: device.isExternal ? 0.32 : 0.12
             )
 
             AirPlayRouteButton(tintColor: .clear)

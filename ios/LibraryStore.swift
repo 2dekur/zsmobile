@@ -121,6 +121,13 @@ final class LibraryStore: ObservableObject {
     @Published var discoverWeeklyWeek: Int?
     @Published var discoverWeeklyTracks: [Track] = []
     @Published var recommendationState = RecommendationState()
+    @Published var pendingRedownloadTracks: [Track] = []
+    @Published var restoredToastPending: Bool = false
+    @Published var lastCloudBackupAt: Date? = nil
+    @Published var lastRestoreSource: String? = nil
+
+    private var downloadedManifestProvider: (() -> [Track])?
+    private var localUserId: String = ""
 
     // Audio, playback & ZS algorithm preferences
     @Published var wifiQuality: AudioQuality {
@@ -212,13 +219,26 @@ final class LibraryStore: ObservableObject {
 
         let loadedResult = Self.readDiskPayload(primary: primaryURL, backup: fallbackURL)
         self.loadBlockedOverwrite = loadedResult.blockedOverwrite
+        self.localUserId = CloudBackupStore.stableUserId()
+        let hasLocalFile = loadedResult.payload != nil
+        var restoredThemeRaw: String? = nil
 
         let udSnapshot: UserPreferencesSnapshot? = {
             guard let data = UserDefaults.standard.data(forKey: Self.prefsSnapshotKey) else { return nil }
             return try? JSONDecoder().decode(UserPreferencesSnapshot.self, from: data)
         }()
         let fileSnap = loadedResult.payload?.preferencesSnapshot
-        let snap = udSnapshot ?? fileSnap
+        var cloudBackup: ZsoundPortableBackup? = nil
+        var cloudSource: String? = nil
+        if !hasLocalFile && !loadedResult.blockedOverwrite {
+            if let hit = CloudBackupStore.loadLatestBackup() {
+                cloudBackup = hit.backup
+                cloudSource = hit.source
+                restoredThemeRaw = hit.backup.theme
+            }
+        }
+        let cloudSnap = cloudBackup?.preferences
+        let snap = udSnapshot ?? fileSnap ?? cloudSnap
 
         let wifiRaw = UserDefaults.standard.string(forKey: "zs.wifiQuality")
             ?? snap?.wifiQuality
@@ -284,10 +304,23 @@ final class LibraryStore: ObservableObject {
 
         if let payload = loadedResult.payload {
             applyPayload(payload)
+            self.lastCloudBackupAt = CloudBackupStore.lastBackupDate()
+        } else if let cloud = cloudBackup {
+            applyPortableBackup(cloud, replaceAll: true)
+            self.pendingRedownloadTracks = cloud.downloadedTrackManifest
+            self.restoredToastPending = true
+            self.lastRestoreSource = cloudSource
+            self.lastCloudBackupAt = cloud.updatedAt
+            if let restoredThemeRaw {
+                UserDefaults.standard.set(restoredThemeRaw, forKey: "zs.theme")
+            }
         }
 
         self.isBootstrapping = false
         persistPreferencesSnapshot()
+        if cloudBackup != nil {
+            flushToDisk()
+        }
 
         for note in [
             UIApplication.willResignActiveNotification,
@@ -405,18 +438,161 @@ final class LibraryStore: ObservableObject {
         return payload
     }
 
+    func attachManifestProvider(_ provider: @escaping () -> [Track]) {
+        downloadedManifestProvider = provider
+    }
+
+    func syncDownloadedManifest(_ tracks: [Track]) {
+        let downloadedIds = Set(tracks.map(\.id))
+        pendingRedownloadTracks.removeAll { downloadedIds.contains($0.id) }
+        scheduleCloudBackup(manifestOverride: tracks)
+    }
+
+    func clearPendingRedownloads() {
+        pendingRedownloadTracks = []
+    }
+
+    func buildPortableBackup(manifestOverride: [Track]? = nil) -> ZsoundPortableBackup {
+        var b = ZsoundPortableBackup()
+        b.schemaVersion = 4
+        b.userId = localUserId.isEmpty ? CloudBackupStore.stableUserId() : localUserId
+        b.updatedAt = Date()
+        b.theme = UserDefaults.standard.string(forKey: "zs.theme") ?? AppTheme.zsound.rawValue
+        b.likes = likes
+        b.recents = recents
+        b.recentCols = recentCols
+        b.playlists = playlists
+        b.saved = saved
+        b.searches = searches
+        b.recentSearchItems = recentSearchItems
+        b.playCounts = playCounts
+        b.artistPlayCounts = artistPlayCounts
+        b.totalListeningSeconds = totalListeningSeconds
+        b.playLog = playLog
+        b.skippedTracks = skippedTracks
+        b.skippedArtists = skippedArtists
+        b.dislikedTrackIds = dislikedTrackIds
+        b.recommendationState = recommendationState
+        b.preferences = currentPreferencesSnapshot()
+        b.downloadedTrackManifest = manifestOverride ?? downloadedManifestProvider?() ?? pendingRedownloadTracks
+        return b
+    }
+
+    private func scheduleCloudBackup(manifestOverride: [Track]? = nil) {
+        guard !isBootstrapping, !loadBlockedOverwrite else { return }
+        let backup = buildPortableBackup(manifestOverride: manifestOverride)
+        guard backup.hasMeaningfulData else { return }
+        lastCloudBackupAt = backup.updatedAt
+        DispatchQueue.global(qos: .utility).async {
+            CloudBackupStore.save(backup)
+        }
+    }
+
+    private func applyPortableBackup(_ b: ZsoundPortableBackup, replaceAll: Bool) {
+        if replaceAll {
+            likes = b.likes
+            recents = b.recents
+            recentCols = b.recentCols
+            playlists = b.playlists
+            saved = b.saved
+            searches = b.searches
+            recentSearchItems = b.recentSearchItems.isEmpty
+                ? b.searches.map { RecentSearchItem(query: $0) }
+                : b.recentSearchItems
+            playCounts = b.playCounts
+            artistPlayCounts = b.artistPlayCounts
+            totalListeningSeconds = b.totalListeningSeconds
+            playLog = b.playLog
+            skippedTracks = b.skippedTracks
+            skippedArtists = b.skippedArtists
+            dislikedTrackIds = b.dislikedTrackIds
+            recommendationState = b.recommendationState
+        } else {
+            let existingLikeIds = Set(likes.map(\.id))
+            for t in b.likes.reversed() where !existingLikeIds.contains(t.id) {
+                likes.insert(t, at: 0)
+            }
+            let existingPlIds = Set(playlists.map(\.id))
+            for pl in b.playlists where !existingPlIds.contains(pl.id) {
+                playlists.append(pl)
+            }
+            let existingSavedIds = Set(saved.map(\.id))
+            for s in b.saved where !existingSavedIds.contains(s.id) {
+                saved.append(s)
+            }
+            let existingRecentIds = Set(recents.map(\.id))
+            for r in b.recents where !existingRecentIds.contains(r.id) {
+                recents.append(r)
+            }
+            if recents.count > 120 { recents = Array(recents.prefix(120)) }
+            for id in b.dislikedTrackIds where !dislikedTrackIds.contains(id) {
+                dislikedTrackIds.append(id)
+            }
+            playLog.append(contentsOf: b.playLog)
+            if playLog.count > 2000 { playLog = Array(playLog.suffix(2000)) }
+        }
+        if let prefs = b.preferences {
+            applyPreferencesSnapshot(prefs)
+        }
+        dataVersion += 1
+    }
+
+    private func applyPreferencesSnapshot(_ snap: UserPreferencesSnapshot) {
+        if let v = snap.wifiQuality, let q = AudioQuality(rawValue: v) { wifiQuality = q }
+        if let v = snap.cellularQuality, let q = AudioQuality(rawValue: v) { cellularQuality = q }
+        if let v = snap.normalizeVolume { normalizeVolume = v }
+        if let v = snap.autoplay { autoplay = v }
+        if let v = snap.preloadNext { preloadNext = v }
+        if let v = snap.algoMode, let m = AlgoMode(rawValue: v) { algoMode = m }
+        if let v = snap.smartShuffle { smartShuffle = v }
+        if let v = snap.eqEnabled { eqEnabled = v }
+        if let v = snap.eqPreset, let p = EQPreset(rawValue: v) { eqPreset = p }
+        if let v = snap.eqBands, v.count == 6 { eqBands = v }
+        if let v = snap.bassBoostDb { bassBoostDb = v }
+        if let v = snap.monoAudio { monoAudio = v }
+        if let v = snap.crossfadeSeconds { crossfadeSeconds = v }
+        if let v = snap.playbackSpeed, (0.5...2.0).contains(v) { playbackSpeed = v }
+        if let v = snap.dataSaver { dataSaver = v }
+        if let v = snap.keepScreenAwakeLyrics { keepScreenAwakeLyrics = v }
+        if let v = snap.offlineMode { offlineMode = v }
+        if let v = snap.downloadQuality, let q = AudioQuality(rawValue: v), q != .auto { downloadQuality = q }
+        if let v = snap.fridayRadarNotifications { fridayRadarNotifications = v }
+    }
+
+    @discardableResult
+    func importPortableBackup(_ data: Data, existingOfflineIds: Set<String> = []) -> (likes: Int, playlists: Int, pendingDownloads: Int)? {
+        guard let backup = CloudBackupStore.decodePortableData(data) else { return nil }
+        let beforeLikes = likes.count
+        let beforePl = playlists.count
+        applyPortableBackup(backup, replaceAll: false)
+        let missing = backup.downloadedTrackManifest.filter { !existingOfflineIds.contains($0.id) }
+        if !missing.isEmpty {
+            let curIds = Set(pendingRedownloadTracks.map(\.id))
+            pendingRedownloadTracks.append(contentsOf: missing.filter { !curIds.contains($0.id) })
+        }
+        scheduleSave()
+        return (max(0, likes.count - beforeLikes), max(0, playlists.count - beforePl), missing.count)
+    }
+
     private func scheduleSave() {
         guard !loadBlockedOverwrite else { return }
         saveWorkItem?.cancel()
         let payload = buildPayload()
+        let backup = buildPortableBackup()
         let url = fileURL
         let bak = backupURL
         let work = DispatchWorkItem {
             guard let data = try? JSONEncoder().encode(payload) else { return }
             try? data.write(to: url, options: .atomic)
             try? data.write(to: bak, options: .atomic)
+            if backup.hasMeaningfulData {
+                CloudBackupStore.save(backup)
+            }
         }
         saveWorkItem = work
+        if backup.hasMeaningfulData {
+            lastCloudBackupAt = backup.updatedAt
+        }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
@@ -429,6 +605,13 @@ final class LibraryStore: ObservableObject {
         if let data = try? JSONEncoder().encode(payload) {
             try? data.write(to: fileURL, options: .atomic)
             try? data.write(to: backupURL, options: .atomic)
+        }
+        let backup = buildPortableBackup()
+        if backup.hasMeaningfulData {
+            lastCloudBackupAt = backup.updatedAt
+            DispatchQueue.global(qos: .utility).async {
+                CloudBackupStore.save(backup)
+            }
         }
     }
 
