@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.11",
+          "buildVersion": "17",
+          "date": "2026-12-18",
+          "localizedDescription": "- Préchargement « 0 chargement » et lecture instantanée : double pipeline hors thread principal pré-résolvant les 3 titres suivants + le titre précédent, pré-buffering réel (AudioPlayer prêt en arrière-plan) et amorçage dès le toucher sur une ligne\n- Cache audio disque LRU configurable (250 Mo / 500 Mo / 1 Go dans Réglages) : replays et retours en arrière instantanés sans consommation réseau, priorité locale absolue et secours automatique rapide en réseau faible\n- Rafraîchissement silencieux des liens de flux avant expiration et persistance du cache d'URLs pour une reprise immédiate à l'ouverture\n- Fondu enchaîné (crossfade) corrigé et désormais actif dans tous les modes de qualité, avec transition fluide à puissance égale\n- Nouveau lecteur plein écran respirable et harmonieux : fond ambiant adaptatif fondu vers le noir pur OLED, hiérarchie visuelle épurée, sélecteur de qualité audio interactif et bouton AirPlay / sortie audio entièrement fonctionnel (AirPods, Bluetooth, enceintes)",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11/Zsound.ipa",
+          "size": 3475374,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.10.6",
           "buildVersion": "16",
           "date": "2026-12-18",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.3/Zsound.ipa",
           "size": 1552633,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.2",
-          "buildVersion": "2",
-          "date": "2026-12-17",
-          "localizedDescription": "Égaliseur 6 bandes temps réel + Bass Boost + 9 presets, lecture en fondu (Crossfade 0–12 s), vitesse de lecture, audio mono, économiseur de données, partage natif, gestion avancée de la file d'attente, écran allumé sur les paroles et sauvegarde JSON.",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
-          "size": 1444203,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.10.6",
+      "version": "0.0.11",
       "versionDate": "2026-12-18",
-      "versionDescription": "- Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)\n- Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties\n- Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.6/Zsound.ipa",
-      "size": 3371800
+      "versionDescription": "- Préchargement « 0 chargement » et lecture instantanée : double pipeline hors thread principal pré-résolvant les 3 titres suivants + le titre précédent, pré-buffering réel (AudioPlayer prêt en arrière-plan) et amorçage dès le toucher sur une ligne\n- Cache audio disque LRU configurable (250 Mo / 500 Mo / 1 Go dans Réglages) : replays et retours en arrière instantanés sans consommation réseau, priorité locale absolue et secours automatique rapide en réseau faible\n- Rafraîchissement silencieux des liens de flux avant expiration et persistance du cache d'URLs pour une reprise immédiate à l'ouverture\n- Fondu enchaîné (crossfade) corrigé et désormais actif dans tous les modes de qualité, avec transition fluide à puissance égale\n- Nouveau lecteur plein écran respirable et harmonieux : fond ambiant adaptatif fondu vers le noir pur OLED, hiérarchie visuelle épurée, sélecteur de qualité audio interactif et bouton AirPlay / sortie audio entièrement fonctionnel (AirPods, Bluetooth, enceintes)",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11/Zsound.ipa",
+      "size": 3475374
     }
   ],
   "news": []
