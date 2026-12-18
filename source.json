@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.10.3",
+          "buildVersion": "13",
+          "date": "2026-12-18",
+          "localizedDescription": "- Recherche intelligente « remix / mots-clés » : extraction automatique des mots-clés principaux (ex. « hans kazan le remix avec leto et la mano » → remonte en #1 la version studio officielle Dopebwoy — Hans Kazan 2.0 (avec Leto et La Mano 1.9) sans clip/reupload)\n- Bascule studio ATV généralisée : l'écoute en streaming ET le téléchargement hors-ligne remplacent automatiquement tout clip officiel (OMV) d'un Single ou EP par sa piste studio ATV avec sa vraie durée\n- Détection renforcée des pochettes Art Track (yt3.googleusercontent.com) et du type vidéo sur les lignes de titres",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.3/Zsound.ipa",
+          "size": 3203575,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.10.2",
           "buildVersion": "12",
           "date": "2026-12-18",
@@ -136,11 +145,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.10.2",
+      "version": "0.0.10.3",
       "versionDate": "2026-12-18",
-      "versionDescription": "- Recherche & catalogue complets façon Spotify : prise en compte du « Meilleur résultat » Titre, expansion automatique des nouveaux Singles/Albums et recherche de secours sur les titres Art Track « - Topic » pour retrouver toutes les dernières sorties dès le jour J\n- Version studio audio prioritaire : détection native des clips officiels (OMV) vs pistes studio (ATV), filtrage automatique des clips dans la recherche et bascule transparente vers la version son studio à la lecture\n- Flux des sorties enrichi : intégration directe des sorties officielles de la semaine dans l'accueil et le Radar des sorties\n- Résolution audio multi-clients renforcée pour garantir la disponibilité des titres les plus récents",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.2/Zsound.ipa",
-      "size": 3200378
+      "versionDescription": "- Recherche intelligente « remix / mots-clés » : extraction automatique des mots-clés principaux (ex. « hans kazan le remix avec leto et la mano » → remonte en #1 la version studio officielle Dopebwoy — Hans Kazan 2.0 (avec Leto et La Mano 1.9) sans clip/reupload)\n- Bascule studio ATV généralisée : l'écoute en streaming ET le téléchargement hors-ligne remplacent automatiquement tout clip officiel (OMV) d'un Single ou EP par sa piste studio ATV avec sa vraie durée\n- Détection renforcée des pochettes Art Track (yt3.googleusercontent.com) et du type vidéo sur les lignes de titres",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.3/Zsound.ipa",
+      "size": 3203575
     }
   ],
   "news": []
