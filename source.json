@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.11.1",
+          "buildVersion": "18",
+          "date": "2026-12-18",
+          "localizedDescription": "- Lecteur plein écran épuré : affiche uniquement le badge « ZS Quality » quand actif (aucune donnée technique superflue sur les autres modes) pour une interface plus respirable\n- Liquid Glass translucide adaptatif : finitions verre fumé optimisées pour le mode sombre pur OLED et verre saphir translucide pour le thème Zsound Bleu sur la barre d'onglets, le mini-lecteur, les catégories, les pilules et le sélecteur de sortie audio",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11.1/Zsound.ipa",
+          "size": 3461945,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.11",
           "buildVersion": "17",
           "date": "2026-12-18",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.4/Zsound.ipa",
           "size": 1609635,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.3",
-          "buildVersion": "3",
-          "date": "2026-12-17",
-          "localizedDescription": "Fondu enchaîné (crossfade fluide façon Spotify), persistance renforcée des réglages/likes/playlists lors des mises à jour, identité visuelle ZS sur les playlists éditoriales, barre d'onglets Liquid Glass plus fluide, et recherche récente interactive avec animations.",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.3/Zsound.ipa",
-          "size": 1552633,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.11",
+      "version": "0.0.11.1",
       "versionDate": "2026-12-18",
-      "versionDescription": "- Préchargement « 0 chargement » et lecture instantanée : double pipeline hors thread principal pré-résolvant les 3 titres suivants + le titre précédent, pré-buffering réel (AudioPlayer prêt en arrière-plan) et amorçage dès le toucher sur une ligne\n- Cache audio disque LRU configurable (250 Mo / 500 Mo / 1 Go dans Réglages) : replays et retours en arrière instantanés sans consommation réseau, priorité locale absolue et secours automatique rapide en réseau faible\n- Rafraîchissement silencieux des liens de flux avant expiration et persistance du cache d'URLs pour une reprise immédiate à l'ouverture\n- Fondu enchaîné (crossfade) corrigé et désormais actif dans tous les modes de qualité, avec transition fluide à puissance égale\n- Nouveau lecteur plein écran respirable et harmonieux : fond ambiant adaptatif fondu vers le noir pur OLED, hiérarchie visuelle épurée, sélecteur de qualité audio interactif et bouton AirPlay / sortie audio entièrement fonctionnel (AirPods, Bluetooth, enceintes)",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11/Zsound.ipa",
-      "size": 3475374
+      "versionDescription": "- Lecteur plein écran épuré : affiche uniquement le badge « ZS Quality » quand actif (aucune donnée technique superflue sur les autres modes) pour une interface plus respirable\n- Liquid Glass translucide adaptatif : finitions verre fumé optimisées pour le mode sombre pur OLED et verre saphir translucide pour le thème Zsound Bleu sur la barre d'onglets, le mini-lecteur, les catégories, les pilules et le sélecteur de sortie audio",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11.1/Zsound.ipa",
+      "size": 3461945
     }
   ],
   "news": []
