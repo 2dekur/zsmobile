@@ -476,4 +476,69 @@ precondition(!DiscographyHelper.isWithinFreshnessWindow(date: old2022Date, year:
 precondition(!DiscographyHelper.isWithinFreshnessWindow(date: nil, year: 2022, maxDays: 30), "Undated 2022 release must fail freshness filter")
 precondition(DiscographyHelper.isWithinFreshnessWindow(date: Date(), year: curYr, maxDays: 30), "Today release must pass freshness filter")
 
+// 15. Studio Audio Filter (ATV vs OMV Clip Officiel) & Top Result Song parsing (v0.0.10.2)
+precondition(AudioVersionFilter.isClipTitle("Hans Kazan 2.0 (Clip Officiel)"), "isClipTitle failed on Clip Officiel")
+precondition(AudioVersionFilter.isClipTitle("Track (Official Music Video)"), "isClipTitle failed on Official Music Video")
+precondition(!AudioVersionFilter.isClipTitle("Hans Kazan 2.0 (Official Audio)"), "isClipTitle false positive on Official Audio")
+precondition(AudioVersionFilter.cleanTitle("Hans Kazan 2.0 (Clip Officiel)") == "Hans Kazan 2.0", "cleanTitle failed")
+
+let clipVer = Track(
+    id: "clip1",
+    title: "Hans Kazan 2.0 (Clip Officiel)",
+    artist: "Dopebwoy",
+    album: "",
+    seconds: 195,
+    thumbnail: "https://i.ytimg.com/vi/clip1/hqdefault.jpg",
+    isMusicVideo: true
+)
+let studioVer = Track(
+    id: "atv1",
+    title: "Hans Kazan 2.0",
+    artist: "Dopebwoy",
+    album: "Hans Kazan 2.0",
+    albumId: "MPREs1",
+    seconds: 195,
+    thumbnail: "https://lh3.googleusercontent.com/art1=w544-h544",
+    isMusicVideo: false
+)
+let rankedVer = AudioVersionFilter.filterAndRankStudio([clipVer, studioVer], query: "Hans Kazan 2.0")
+precondition(rankedVer.count == 1 && rankedVer.first?.id == "atv1", "filterAndRankStudio should pick ATV studio over OMV clip: \(rankedVer.map(\.id))")
+
+let cardSongJSON = """
+{
+  "contents": {
+    "tabbedSearchResultsRenderer": {
+      "tabs": [{
+        "tabRenderer": {
+          "content": {
+            "sectionListRenderer": {
+              "contents": [{
+                "musicCardShelfRenderer": {
+                  "title": {
+                    "runs": [{
+                      "text": "Nouveau Son",
+                      "navigationEndpoint": {
+                        "watchEndpoint": {
+                          "videoId": "newVid99",
+                          "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                          }
+                        }
+                      }
+                    }]
+                  },
+                  "subtitle": { "runs": [{ "text": "Artiste Test" }] }
+                }
+              }]
+            }
+          }
+        }
+      }]
+    }
+  }
+}
+"""
+let parsedCardAll = YouTube.parseSearchAll(try JSONSerialization.jsonObject(with: Data(cardSongJSON.utf8)))
+precondition(parsedCardAll.topSong?.id == "newVid99" && parsedCardAll.topSong?.isMusicVideo == false, "parseSearchAll topSong extraction failed")
+
 print("all iOS core checks ok")

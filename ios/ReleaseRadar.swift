@@ -120,6 +120,8 @@ final class ReleaseRadarStore: ObservableObject {
         let now = Date()
         var collected: [ReleaseRadarItem] = []
 
+        async let globalNewReleasesTask = YouTube.newReleases()
+
         await withTaskGroup(of: [ReleaseRadarItem].self) { group in
             for target in targets {
                 group.addTask {
@@ -218,6 +220,30 @@ final class ReleaseRadarStore: ObservableObject {
             }
             for await chunk in group {
                 collected.append(contentsOf: chunk)
+            }
+        }
+
+        // Cross-match YouTube Music's global FEmusic_new_releases feed with followed/top artists
+        let globalNewDrops = await globalNewReleasesTask
+        for col in globalNewDrops {
+            let subLower = col.subtitle.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+            let matchingTarget = targets.first { target in
+                let tNorm = target.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+                return !tNorm.isEmpty && subLower.contains(tNorm)
+            }
+            if let matchingTarget {
+                let yr = DiscographyHelper.extractYear(from: "\(col.title) \(col.subtitle)") ?? Calendar.current.component(.year, from: now)
+                collected.append(ReleaseRadarItem(
+                    id: col.id,
+                    collection: col,
+                    artistName: matchingTarget.name,
+                    artistId: matchingTarget.id,
+                    releaseYear: yr,
+                    releaseDate: now,
+                    releaseType: DiscographyHelper.releaseTypeLabel(for: col),
+                    badge: .today,
+                    sortScore: Int(now.timeIntervalSince1970) - 1800
+                ))
             }
         }
 

@@ -502,7 +502,7 @@ final class PlayerEngine: ObservableObject {
                 return
             }
 
-            let resolved = try await resolveCached(videoId: track.id)
+            let resolved = try await resolveCached(for: track)
             guard !Task.isCancelled, current?.id == track.id else { return }
 
             let requested: AudioQuality = (isCellular && library.dataSaver)
@@ -1150,7 +1150,7 @@ final class PlayerEngine: ObservableObject {
                     return
                 }
 
-                let resolved = try await self.resolveCached(videoId: nextTrack.id)
+                let resolved = try await self.resolveCached(for: nextTrack)
                 guard !Task.isCancelled, self.standbyIndex == nextIdx, self.standbyTrack?.id == nextTrack.id else { return }
                 let requested: AudioQuality = (self.isCellular && self.library.dataSaver)
                     ? .low
@@ -1379,6 +1379,22 @@ final class PlayerEngine: ObservableObject {
         triggerProactivePreload()
     }
 
+    private func resolveCached(for track: Track) async throws -> ResolvedStream {
+        if let hit = streamCache[track.id], hit.expiresAt > Date() {
+            return hit
+        }
+        var targetId = track.id
+        if AudioVersionFilter.isExplicitClip(track),
+           let upgraded = await YouTube.findStudioVersion(for: track) {
+            targetId = upgraded.id
+        }
+        let res = try await resolveCached(videoId: targetId)
+        if targetId != track.id {
+            streamCache[track.id] = res
+        }
+        return res
+    }
+
     private func resolveCached(videoId: String) async throws -> ResolvedStream {
         if let hit = streamCache[videoId], hit.expiresAt > Date() {
             return hit
@@ -1404,7 +1420,7 @@ final class PlayerEngine: ObservableObject {
             guard queue.indices.contains(idx) else { break }
             let upcoming = queue[idx]
             Task {
-                _ = try? await resolveCached(videoId: upcoming.id)
+                _ = try? await resolveCached(for: upcoming)
                 let thumb = sizedThumb(upcoming.thumbnail, px: 720)
                 if !thumb.isEmpty {
                     _ = await ImageLoader.shared.load(thumb)

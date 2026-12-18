@@ -21,6 +21,8 @@ actor ResponseCache {
     private var artists: [String: (value: ArtistPage, exp: Date)] = [:]
     private var radios: [String: (value: [Track], exp: Date)] = [:]
     private var searches: [String: (value: SearchResults, exp: Date)] = [:]
+    private var newReleasesCache: (value: [CollectionItem], exp: Date)?
+    private var studioUpgradeCache: [String: (track: Track?, exp: Date)] = [:]
 
     private struct DiskArtistEnvelope: Codable {
         let savedAt: Date
@@ -120,14 +122,33 @@ actor ResponseCache {
         radios[key] = (value, Date().addingTimeInterval(600))
     }
 
+    func getNewReleases() -> [CollectionItem]? {
+        guard let hit = newReleasesCache, hit.exp > Date() else { return nil }
+        return hit.value
+    }
+    func setNewReleases(_ value: [CollectionItem]) {
+        newReleasesCache = (value, Date().addingTimeInterval(900))
+    }
+
+    func getStudioUpgrade(_ id: String) -> (found: Bool, track: Track?) {
+        guard let hit = studioUpgradeCache[id], hit.exp > Date() else { return (false, nil) }
+        return (true, hit.track)
+    }
+    func setStudioUpgrade(_ id: String, _ track: Track?) {
+        if studioUpgradeCache.count > 160 { studioUpgradeCache.removeAll(keepingCapacity: true) }
+        studioUpgradeCache[id] = (track, Date().addingTimeInterval(1800))
+    }
+
     func clearAll() {
         homeCache = nil
         moodsCache = nil
+        newReleasesCache = nil
         moodShelves.removeAll()
         collections.removeAll()
         artists.removeAll()
         radios.removeAll()
         searches.removeAll()
+        studioUpgradeCache.removeAll()
         if let dir = Self.artistCacheDir {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -175,7 +196,7 @@ enum YouTube {
             "Origin": "https://music.youtube.com",
             "User-Agent": webUserAgent,
         ])
-        return parseSearch(json)
+        return AudioVersionFilter.filterAndRankStudio(parseSearch(json), query: query)
     }
 
     static func searchAll(_ query: String) async throws -> SearchResults {
@@ -192,22 +213,182 @@ enum YouTube {
             "User-Agent": webUserAgent,
         ])
 
-        let songs = (try? await songsTask) ?? []
+        let songsOnly = (try? await songsTask) ?? []
         let unfiltered = try? await unfilteredTask
         try Task.checkCancellation()
-        if songs.isEmpty, unfiltered == nil {
+        if songsOnly.isEmpty, unfiltered == nil {
             throw Failure("Impossible d'effectuer la recherche.")
         }
-        let parsed = unfiltered.map(parseSearchAll) ?? (top: nil, artists: [], albums: [], playlists: [])
+        let parsed = unfiltered.map(parseSearchAll) ?? (top: nil, topSong: nil, songs: [], artists: [], albums: [], playlists: [])
+
+        var combinedSongs: [Track] = []
+        if let topSong = parsed.topSong {
+            combinedSongs.append(topSong)
+        }
+        combinedSongs.append(contentsOf: songsOnly)
+        combinedSongs.append(contentsOf: parsed.songs)
+
+        // Expand top matching Single / Album if its clean studio track isn't in the first results yet
+        let qNorm = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let topAlbum = parsed.albums.first,
+           !qNorm.isEmpty,
+           topAlbum.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased().contains(qNorm) || qNorm.contains(topAlbum.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()) {
+            let alreadyHasStudio = combinedSongs.prefix(4).contains {
+                !AudioVersionFilter.isExplicitClip($0)
+                && AudioVersionFilter.cleanTitle($0.title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased().contains(qNorm)
+            }
+            if !alreadyHasStudio, let colPage = try? await collection(id: topAlbum.id, pages: 1), !colPage.tracks.isEmpty {
+                combinedSongs.insert(contentsOf: colPage.tracks, at: 0)
+            }
+        }
+
+        // If clean studio tracks are still scarce, fall back to auto-generated "- Topic" YouTube Art Tracks (no clips)
+        let cleanCount = combinedSongs.filter { !AudioVersionFilter.isExplicitClip($0) }.count
+        if cleanCount < 2, !AudioVersionFilter.queryWantsVideo(query) {
+            let topicTracks = await searchTopicArtTracks(query: query)
+            combinedSongs.append(contentsOf: topicTracks)
+        }
+
+        let rankedSongs = AudioVersionFilter.filterAndRankStudio(combinedSongs, query: query)
         let res = SearchResults(
             top: parsed.top,
-            songs: songs,
+            songs: rankedSongs,
             artists: parsed.artists,
             albums: parsed.albums,
             playlists: parsed.playlists
         )
         await responseCache.setSearch(query, res)
         return res
+    }
+
+    static func findStudioVersion(for track: Track) async -> Track? {
+        guard AudioVersionFilter.isExplicitClip(track) else { return nil }
+        let cached = await responseCache.getStudioUpgrade(track.id)
+        if cached.found { return cached.track }
+
+        let cleanTitle = AudioVersionFilter.cleanTitle(track.title)
+        let primaryArtist = ArtistParser.splitArtistNames(track.artist).first ?? track.artist
+        let searchQuery = [cleanTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !searchQuery.isEmpty,
+              let candidates = try? await search(searchQuery)
+        else {
+            await responseCache.setStudioUpgrade(track.id, nil)
+            return nil
+        }
+
+        let targetBase = AudioVersionFilter.normalizedBaseKey(title: cleanTitle, artist: primaryArtist)
+        let cleanNorm = cleanTitle.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+        let artistNorm = primaryArtist.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+
+        let best = candidates.first { cand in
+            guard cand.id != track.id, !AudioVersionFilter.isExplicitClip(cand) else { return false }
+            let candBase = AudioVersionFilter.normalizedBaseKey(title: cand.title, artist: cand.artist)
+            if candBase == targetBase { return true }
+            let candTitle = AudioVersionFilter.cleanTitle(cand.title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+            let candArtist = cand.artist.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+            let titleMatches = candTitle == cleanNorm || candTitle.contains(cleanNorm) || cleanNorm.contains(candTitle)
+            let artistMatches = artistNorm.isEmpty || candArtist.contains(artistNorm) || artistNorm.contains(candArtist)
+            return titleMatches && artistMatches
+        }
+
+        await responseCache.setStudioUpgrade(track.id, best)
+        return best
+    }
+
+    static func newReleases() async -> [CollectionItem] {
+        if let hit = await responseCache.getNewReleases() {
+            return hit
+        }
+        guard let json = try? await browse(browseId: "FEmusic_new_releases") else {
+            return []
+        }
+        let cols = sectionsOf(json).compactMap { section -> [CollectionItem]? in
+            if let shelf = parseShelf(section["musicCarouselShelfRenderer"]) {
+                return shelf.collections
+            }
+            if let grid = section["gridRenderer"] as? [String: Any] {
+                let items = (grid["items"] as? [[String: Any]]) ?? []
+                return items.compactMap { item -> CollectionItem? in
+                    guard let r = item["musicTwoRowItemRenderer"] as? [String: Any],
+                          let id = browseId(r),
+                          let kind = kindOf(id)
+                    else { return nil }
+                    return CollectionItem(
+                        id: id,
+                        kind: kind,
+                        title: text(r["title"]),
+                        subtitle: text(r["subtitle"]),
+                        thumbnail: thumbs(r)
+                    )
+                }
+            }
+            return nil
+        }.flatMap { $0 }
+
+        var seen = Set<String>()
+        let unique = cols.filter { seen.insert($0.id).inserted }
+        if !unique.isEmpty {
+            await responseCache.setNewReleases(unique)
+        }
+        return unique
+    }
+
+    private static func searchTopicArtTracks(query: String) async -> [Track] {
+        let body: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "WEB",
+                    "clientVersion": "2.20260707.01.00",
+                    "hl": "fr",
+                    "gl": "FR",
+                ]
+            ],
+            "query": "\(query) topic",
+        ]
+        guard let json = try? await post("https://www.youtube.com/youtubei/v1/search", body, [
+            "Origin": "https://www.youtube.com",
+            "User-Agent": webUserAgent,
+        ]) else { return [] }
+
+        var out: [Track] = []
+        collectTopicVideos(json, out: &out)
+        var seen = Set<String>()
+        return out.filter { seen.insert($0.id).inserted }
+    }
+
+    private static func collectTopicVideos(_ node: Any, out: inout [Track]) {
+        if out.count >= 8 { return }
+        if let arr = node as? [Any] {
+            for item in arr { collectTopicVideos(item, out: &out) }
+            return
+        }
+        guard let dict = node as? [String: Any] else { return }
+        if let vr = dict["videoRenderer"] as? [String: Any],
+           let vid = vr["videoId"] as? String, !vid.isEmpty {
+            let title = text(vr["title"])
+            let channelName = text(vr["ownerText"])
+            let desc = text(vr["detailedMetadataSnippets"])
+            let isTopic = channelName.lowercased().hasSuffix("- topic")
+                || desc.lowercased().contains("provided to youtube")
+                || desc.lowercased().contains("auto-generated by youtube")
+            if isTopic && !title.isEmpty && !AudioVersionFilter.isClipTitle(title) {
+                let cleanArtist = channelName.replacingOccurrences(of: " - Topic", with: "", options: .caseInsensitive)
+                let thumbsArr = (vr["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+                out.append(Track(
+                    id: vid,
+                    title: AudioVersionFilter.cleanTitle(title),
+                    artist: cleanArtist.isEmpty ? "Inconnu" : cleanArtist,
+                    seconds: parseDuration(text(vr["lengthText"])),
+                    thumbnail: hiRes(thumbsArr),
+                    isMusicVideo: false
+                ))
+            }
+            return
+        }
+        for val in dict.values {
+            collectTopicVideos(val, out: &out)
+        }
     }
 
     static func suggestions(_ input: String) async throws -> [String] {
@@ -258,7 +439,14 @@ enum YouTube {
             section = contContents?["sectionListContinuation"] as? [String: Any]
             contents.append(contentsOf: (section?["contents"] as? [[String: Any]]) ?? [])
         }
-        let out = contents.compactMap { parseShelf($0["musicCarouselShelfRenderer"]) }
+        var out = contents.compactMap { parseShelf($0["musicCarouselShelfRenderer"]) }
+        if !out.contains(where: { $0.title.lowercased().contains("nouvel") || $0.title.lowercased().contains("sortie") }) {
+            let freshCols = await newReleases()
+            if !freshCols.isEmpty {
+                let freshShelf = Shelf(id: "zs-new-releases", title: "Sorties de la semaine", collections: Array(freshCols.prefix(12)))
+                out.insert(freshShelf, at: min(1, out.count))
+            }
+        }
         if !out.isEmpty { await responseCache.setHome(out) }
         return out
     }
@@ -562,6 +750,23 @@ enum YouTube {
         ]
     )
 
+    private static let iosClient = PlayerClientConfig(
+        id: "5",
+        name: "IOS",
+        version: "20.10.4",
+        userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        fields: [
+            "clientName": "IOS",
+            "clientVersion": "20.10.4",
+            "deviceMake": "Apple",
+            "deviceModel": "iPhone16,2",
+            "osName": "iPhone",
+            "osVersion": "18.3.2.22D82",
+            "hl": "fr",
+            "gl": "FR",
+        ]
+    )
+
     private static func fetchPlayer(
         client: PlayerClientConfig,
         videoId: String,
@@ -685,10 +890,18 @@ enum YouTube {
             lastReason = parsed.reason
         }
 
-        // 2. Single fallback on ANDROID_VR with cached visitorData (never hammer /player or suggestions)
+        // 2. Fallback on ANDROID_VR with cached visitorData
         let cachedVisitor = await visitor.get()
         if let json = try? await fetchPlayer(client: androidVRClient, videoId: videoId, visitorData: cachedVisitor) {
             let parsed = parseAudioStream(from: json, userAgent: androidVRClient.userAgent)
+            if let stream = parsed.stream { return stream }
+            lastStatus = parsed.status
+            lastReason = parsed.reason
+        }
+
+        // 3. Final fallback on standard IOS client (fresh single/release coverage)
+        if let json = try? await fetchPlayer(client: iosClient, videoId: videoId, visitorData: nil) {
+            let parsed = parseAudioStream(from: json, userAgent: iosClient.userAgent)
             if let stream = parsed.stream { return stream }
             lastStatus = parsed.status
             lastReason = parsed.reason
@@ -765,8 +978,8 @@ enum YouTube {
         return dict.values.flatMap(parseSearch)
     }
 
-    static func parseSearchAll(_ node: Any) -> (top: CollectionItem?, artists: [CollectionItem], albums: [CollectionItem], playlists: [CollectionItem]) {
-        guard let dict = node as? [String: Any] else { return (nil, [], [], []) }
+    static func parseSearchAll(_ node: Any) -> (top: CollectionItem?, topSong: Track?, songs: [Track], artists: [CollectionItem], albums: [CollectionItem], playlists: [CollectionItem]) {
+        guard let dict = node as? [String: Any] else { return (nil, nil, [], [], [], []) }
         let contents = dict["contents"] as? [String: Any]
         let tabbed = contents?["tabbedSearchResultsRenderer"] as? [String: Any]
         let tabs = (tabbed?["tabs"] as? [[String: Any]]) ?? []
@@ -774,6 +987,8 @@ enum YouTube {
         let sections = (tabContent?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
 
         var top: CollectionItem?
+        var topSong: Track?
+        var songs: [Track] = []
         var artists: [CollectionItem] = []
         var albums: [CollectionItem] = []
         var playlists: [CollectionItem] = []
@@ -781,7 +996,7 @@ enum YouTube {
         for s in sections {
             if let card = s["musicCardShelfRenderer"] as? [String: Any] {
                 let titleRuns = runs(card["title"])
-                if let cardId = browseId(titleRuns.first), let kind = kindOf(cardId) {
+                if let cardId = browseId(titleRuns.first) ?? browseId(card["onTap"]), let kind = kindOf(cardId) {
                     let sub = text(card["subtitle"])
                     top = CollectionItem(
                         id: cardId,
@@ -792,21 +1007,44 @@ enum YouTube {
                     )
                     continue
                 }
+                let cardWatch = watchEndpoint(card) ?? watchEndpoint(titleRuns.first)
+                if let vid = cardWatch?["videoId"] as? String, !vid.isEmpty, topSong == nil {
+                    let subRuns = runs(card["subtitle"])
+                    let a = artistOf(subRuns, fallback: text(card["subtitle"]))
+                    let titleStr = text(card["title"])
+                    let mvt = musicVideoType(cardWatch)
+                    let isVideo = isVideoType(mvt) || AudioVersionFilter.isClipTitle(titleStr)
+                    topSong = Track(
+                        id: vid,
+                        title: titleStr.isEmpty ? "Inconnu" : titleStr,
+                        artist: a.artist,
+                        artistId: a.artistId,
+                        artists: a.artists.isEmpty ? nil : a.artists,
+                        seconds: 0,
+                        thumbnail: thumbs(card),
+                        isMusicVideo: isVideo
+                    )
+                    continue
+                }
             }
+            let shelfRenderer = s["musicShelfRenderer"] as? [String: Any]
+            let shelfTitle = text(shelfRenderer?["title"]).lowercased()
+            let isVideoShelf = shelfTitle.contains("vidéo") || shelfTitle.contains("video")
             let list = ((s["itemSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]])
-                ?? ((s["musicShelfRenderer"] as? [String: Any])?["contents"] as? [[String: Any]])
+                ?? (shelfRenderer?["contents"] as? [[String: Any]])
                 ?? []
             for c in list {
-                guard let it = c["musicResponsiveListItemRenderer"] as? [String: Any],
-                      let pt = pageType(it),
-                      let col = toCollection(it)
-                else { continue }
-                if pt == "MUSIC_PAGE_TYPE_ARTIST" { artists.append(col) }
-                else if pt == "MUSIC_PAGE_TYPE_ALBUM" { albums.append(col) }
-                else if pt == "MUSIC_PAGE_TYPE_PLAYLIST" { playlists.append(col) }
+                guard let it = c["musicResponsiveListItemRenderer"] as? [String: Any] else { continue }
+                if let pt = pageType(it), let col = toCollection(it) {
+                    if pt == "MUSIC_PAGE_TYPE_ARTIST" { artists.append(col) }
+                    else if pt == "MUSIC_PAGE_TYPE_ALBUM" { albums.append(col) }
+                    else if pt == "MUSIC_PAGE_TYPE_PLAYLIST" { playlists.append(col) }
+                } else if !isVideoShelf, let tr = parseListItem(it) {
+                    songs.append(tr)
+                }
             }
         }
-        return (top, artists, albums, playlists)
+        return (top, topSong, songs, artists, albums, playlists)
     }
 
     static func parseMoods(_ node: Any) -> [MoodGroup] {
@@ -846,17 +1084,21 @@ enum YouTube {
             guard let r = item["musicTwoRowItemRenderer"] as? [String: Any] else { continue }
             let thumb = thumbs(r)
             let nav = r["navigationEndpoint"] as? [String: Any]
-            if let videoId = (nav?["watchEndpoint"] as? [String: Any])?["videoId"] as? String {
+            if let watch = nav?["watchEndpoint"] as? [String: Any],
+               let videoId = watch["videoId"] as? String {
                 let subRuns = runs(r["subtitle"])
                 let a = artistOf(subRuns, fallback: text(r["subtitle"]))
+                let titleStr = text(r["title"])
+                let isVideo = isVideoType(musicVideoType(watch)) || AudioVersionFilter.isClipTitle(titleStr)
                 tracks.append(Track(
                     id: videoId,
-                    title: text(r["title"]),
+                    title: titleStr,
                     artist: a.artist,
                     artistId: a.artistId,
                     artists: a.artists,
                     seconds: 0,
-                    thumbnail: thumb
+                    thumbnail: thumb,
+                    isMusicVideo: isVideo
                 ))
                 continue
             }
@@ -938,9 +1180,31 @@ enum YouTube {
     }
 
     private static func browseId(_ r: [String: Any]?) -> String? {
-        let nav = r?["navigationEndpoint"] as? [String: Any]
+        let nav = (r?["navigationEndpoint"] as? [String: Any]) ?? (r?["onTap"] as? [String: Any])
         let browse = nav?["browseEndpoint"] as? [String: Any]
         return browse?["browseId"] as? String
+    }
+
+    private static func watchEndpoint(_ r: [String: Any]?) -> [String: Any]? {
+        if let nav = r?["navigationEndpoint"] as? [String: Any],
+           let we = nav["watchEndpoint"] as? [String: Any] {
+            return we
+        }
+        if let onTap = r?["onTap"] as? [String: Any],
+           let we = onTap["watchEndpoint"] as? [String: Any] {
+            return we
+        }
+        return nil
+    }
+
+    private static func musicVideoType(_ watch: [String: Any]?) -> String? {
+        let sup = watch?["watchEndpointMusicSupportedConfigs"] as? [String: Any]
+        let cfg = sup?["watchEndpointMusicConfig"] as? [String: Any]
+        return cfg?["musicVideoType"] as? String
+    }
+
+    private static func isVideoType(_ mvt: String?) -> Bool {
+        mvt == "MUSIC_VIDEO_TYPE_OMV" || mvt == "MUSIC_VIDEO_TYPE_UGC"
     }
 
     private static func kindOf(_ id: String?) -> CollectionKind? {
@@ -1085,17 +1349,21 @@ enum YouTube {
 
         let a = artistOf(artistCol, fallback: resolvedFirstMeta ?? fallbackArtist)
         let thumb = thumbs(it)
+        let mvt = musicVideoType(overlayWatch?["watchEndpoint"] as? [String: Any])
+        let resolvedTitle = title.isEmpty ? "Inconnu" : title
+        let isVideo = isVideoType(mvt) || AudioVersionFilter.isClipTitle(resolvedTitle)
 
         return Track(
             id: id,
-            title: title.isEmpty ? "Inconnu" : title,
+            title: resolvedTitle,
             artist: a.artist,
             artistId: a.artistId ?? fallbackArtistId,
             artists: a.artists.isEmpty ? nil : a.artists,
             album: (albumRun?["text"] as? String) ?? fallbackAlbum ?? "",
             albumId: browseId(albumRun) ?? fallbackAlbumId,
             seconds: parseDuration(durText),
-            thumbnail: thumb.isEmpty ? (fallbackThumb ?? "") : thumb
+            thumbnail: thumb.isEmpty ? (fallbackThumb ?? "") : thumb,
+            isMusicVideo: isVideo
         )
     }
 
@@ -1106,16 +1374,20 @@ enum YouTube {
         let fb = by.first?["text"] as? String
         let a = artistOf(by, fallback: fb)
         let thumbsArr = (v["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+        let navWatch = (v["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]
+        let resolvedTitle = text(v["title"]).isEmpty ? "Inconnu" : text(v["title"])
+        let isVideo = isVideoType(musicVideoType(navWatch)) || AudioVersionFilter.isClipTitle(resolvedTitle)
         return Track(
             id: id,
-            title: text(v["title"]).isEmpty ? "Inconnu" : text(v["title"]),
+            title: resolvedTitle,
             artist: a.artist,
             artistId: a.artistId,
             artists: a.artists.isEmpty ? nil : a.artists,
             album: (albumRun?["text"] as? String) ?? "",
             albumId: browseId(albumRun),
             seconds: parseDuration(text(v["lengthText"])),
-            thumbnail: hiRes(thumbsArr)
+            thumbnail: hiRes(thumbsArr),
+            isMusicVideo: isVideo
         )
     }
 }

@@ -130,6 +130,7 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
     let albumId: String?
     let seconds: Int
     let thumbnail: String
+    let isMusicVideo: Bool
 
     init(
         id: String,
@@ -140,7 +141,8 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         album: String = "",
         albumId: String? = nil,
         seconds: Int = 0,
-        thumbnail: String = ""
+        thumbnail: String = "",
+        isMusicVideo: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -151,6 +153,21 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         self.albumId = albumId
         self.seconds = seconds
         self.thumbnail = thumbnail
+        self.isMusicVideo = isMusicVideo
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decode(String.self, forKey: .artist)
+        artistId = try c.decodeIfPresent(String.self, forKey: .artistId)
+        artists = try c.decodeIfPresent([TrackArtist].self, forKey: .artists)
+        album = try c.decodeIfPresent(String.self, forKey: .album) ?? ""
+        albumId = try c.decodeIfPresent(String.self, forKey: .albumId)
+        seconds = try c.decodeIfPresent(Int.self, forKey: .seconds) ?? 0
+        thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail) ?? ""
+        isMusicVideo = try c.decodeIfPresent(Bool.self, forKey: .isMusicVideo) ?? false
     }
 
     var resolvedArtists: [TrackArtist] {
@@ -194,6 +211,139 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         hasher.combine(albumId)
         hasher.combine(seconds)
         hasher.combine(thumbnail)
+    }
+}
+
+enum AudioVersionFilter {
+    private static let clipPatterns: [String] = [
+        "clip officiel", "official music video", "official video", "vidéo officielle", "video officiel",
+        "videoclip", "music video", "(clip)", "[clip]", "| clip", " - clip", "(mv)", "[mv]", " m/v",
+        "lyric video", "lyrics video", "visualizer", "colors show", "live at", "en concert",
+        "live session", "concert complet"
+    ]
+
+    private static let stripRegex = try? NSRegularExpression(
+        pattern: "(?:\\(|\\[|\\||-)\\s*(?:clip(?:\\s+officiel)?|official\\s+(?:music\\s+)?video|vid[eé]o\\s+officielle?|videoclip|music\\s+video|m/?v|lyric(?:s)?\\s+video|visualizer)(?:\\s*(?:\\)|\\]))?",
+        options: [.caseInsensitive]
+    )
+
+    static func queryWantsVideo(_ query: String?) -> Bool {
+        guard let q = query?.lowercased(), !q.isEmpty else { return false }
+        return q.contains("clip") || q.contains("video") || q.contains("vidéo") || q.contains("live") || q.contains("concert")
+    }
+
+    static func isClipTitle(_ title: String) -> Bool {
+        let low = title.folding(options: .diacriticInsensitive, locale: .current).lowercased()
+        let hasAudioTag = low.contains("official audio") || low.contains("audio officiel")
+        for pat in clipPatterns {
+            let normPat = pat.folding(options: .diacriticInsensitive, locale: .current)
+            if low.contains(normPat) {
+                return true
+            }
+        }
+        if !hasAudioTag && (low.hasSuffix(" clip") || low.hasSuffix(" (video)") || low.hasSuffix(" [video]")) {
+            return true
+        }
+        return false
+    }
+
+    static func cleanTitle(_ title: String) -> String {
+        var out = title
+        if let regex = stripRegex {
+            let nsRange = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = regex.stringByReplacingMatches(in: out, range: nsRange, withTemplate: "")
+        }
+        return out
+            .replacingOccurrences(of: "  ", with: " ")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-|")))
+    }
+
+    static func normalizedBaseKey(title: String, artist: String) -> String {
+        let cleanT = cleanTitle(title)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .lowercased()
+        let firstArtist = ArtistParser.splitArtistNames(artist).first ?? artist
+        let cleanA = firstArtist
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .lowercased()
+        return "\(cleanT)|\(cleanA)"
+    }
+
+    static func isExplicitClip(_ track: Track) -> Bool {
+        track.isMusicVideo || isClipTitle(track.title)
+    }
+
+    static func studioScore(track: Track, query: String? = nil) -> Int {
+        var score = isExplicitClip(track) ? -180 : 120
+        if !(track.albumId ?? "").isEmpty || !track.album.isEmpty {
+            score += 35
+        }
+        let thumbLow = track.thumbnail.lowercased()
+        if thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com") {
+            score += 25
+        } else if thumbLow.contains("i.ytimg.com") {
+            score -= 20
+        }
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let qNorm = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let tNorm = cleanTitle(track.title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+            let aNorm = track.artist.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+            if tNorm == qNorm {
+                score += 60
+            } else if tNorm.contains(qNorm) || qNorm.contains(tNorm) {
+                score += 35
+            }
+            let tokens = qNorm.split(separator: " ").map(String.init).filter { $0.count >= 2 }
+            for tok in tokens {
+                if tNorm.contains(tok) { score += 12 }
+                if aNorm.contains(tok) { score += 14 }
+            }
+        }
+        return score
+    }
+
+    static func filterAndRankStudio(_ tracks: [Track], query: String? = nil) -> [Track] {
+        var seenIds = Set<String>()
+        var bestByBaseKey: [String: (track: Track, score: Int, order: Int)] = [:]
+        var orderedKeys: [String] = []
+
+        for (idx, tr) in tracks.enumerated() {
+            guard seenIds.insert(tr.id).inserted else { continue }
+            let baseKey = normalizedBaseKey(title: tr.title, artist: tr.artist)
+            let score = studioScore(track: tr, query: query)
+            if let existing = bestByBaseKey[baseKey] {
+                if score > existing.score {
+                    bestByBaseKey[baseKey] = (tr, score, existing.order)
+                }
+            } else {
+                orderedKeys.append(baseKey)
+                bestByBaseKey[baseKey] = (tr, score, idx)
+            }
+        }
+
+        let deduped = orderedKeys
+            .compactMap { bestByBaseKey[$0] }
+            .sorted { lhs, rhs in
+                let lClip = isExplicitClip(lhs.track)
+                let rClip = isExplicitClip(rhs.track)
+                if lClip != rClip { return !lClip }
+                if abs(lhs.score - rhs.score) >= 20 { return lhs.score > rhs.score }
+                return lhs.order < rhs.order
+            }
+            .map(\.track)
+
+        if queryWantsVideo(query) {
+            return deduped
+        }
+        let cleanStudio = deduped.filter { !isExplicitClip($0) }
+        return cleanStudio.count >= 2 ? cleanStudio : deduped
     }
 }
 
