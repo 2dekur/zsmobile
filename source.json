@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.10.6",
+          "buildVersion": "16",
+          "date": "2026-12-18",
+          "localizedDescription": "- Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)\n- Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties\n- Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible",
+          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.6/Zsound.ipa",
+          "size": 3371800,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.0.10.5",
           "buildVersion": "15",
           "date": "2026-12-18",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.2/Zsound.ipa",
           "size": 1444203,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.1",
-          "buildVersion": "1",
-          "date": "2026-12-17",
-          "localizedDescription": "Première version officielle sur zsmobile : thèmes Zsound Bleu & Noir pur OLED, barre Liquid Glass glissable 120 Hz, algorithme musical ZS, paroles synchronisées et démarrage audio instantané.",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.1/Zsound.ipa",
-          "size": 1340439,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.10.5",
+      "version": "0.0.10.6",
       "versionDate": "2026-12-18",
-      "versionDescription": "- Liquid Glass sombre OLED : finition verre teinté #121215 avec reflet spéculaire subtil et bordure 0.5pt sur les tuiles de la Bibliothèque, les cartes Conçu pour toi, les pilules de filtre et la sortie audio du lecteur\n- Sorties du vendredi (18/12/2026) : rafraîchissement automatique chaque vendredi avec dates de sortie vérifiées (tri décroissant strict sans vieux projets) et correction de la barre supérieure de l'Accueil sous l'heure\n- Moteur audio maison bestaudio : extraction native multi-clients sans ré-encodage avec cache partagé, préchargement intelligent et badge qualité réel (codec / débit / kHz)\n- Zéro clip ni doublon : filtrage strict des clips vidéo/miniatures 16:9 et dédoublonnage (titre nettoyé, artiste principal, durée ± 3 s) dans la recherche, les albums, les playlists et les radios\n- Égaliseur automatique : bouton retiré du lecteur plein écran, preset réglé dans Réglages appliqué automatiquement à chaque titre (en cours, suivant, file et hors-ligne)\n- Persistance après réinstallation : sauvegarde automatique Keychain / iCloud Keychain + export/import .zsound (likes, playlists, EQ, réglages, historique et liste des titres hors-ligne à retélécharger en un tap)",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.5/Zsound.ipa",
-      "size": 3363522
+      "versionDescription": "- Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)\n- Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties\n- Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible",
+      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.6/Zsound.ipa",
+      "size": 3371800
     }
   ],
   "news": []
